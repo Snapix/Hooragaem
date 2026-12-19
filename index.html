@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#090908" />
+  <meta name="description" content="Hooragaem — a first-person atmospheric horror experience." />
+  <title>HOORAGAEM — The House</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Oswald:wght@400;500;600&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div id="game"></div>
+  <div id="vignette"></div>
+  <div id="grain"></div>
+  <section id="intro" class="screen">
+    <div class="intro-mark">H / 001</div>
+    <div class="intro-copy"><p class="eyebrow">AN INTERACTIVE HORROR EXPERIENCE</p><h1>THE<br><span>HOUSE</span></h1><p class="intro-desc">Somewhere, a house has been waiting for you.</p><button id="start">ENTER THE HOUSE <span>↗</span></button></div>
+    <div class="intro-foot"><span>HOORAGAEM PROJECT</span><span>CHAPTER 01 — THE ARRIVAL</span></div>
+  </section>
+  <div id="hud" class="hidden">
+    <div class="hud-top"><span class="chapter">CHAPTER 01 <i>/</i> THE ARRIVAL</span><span id="clock">11:47 PM</span></div>
+    <div id="crosshair"></div>
+    <div id="prompt"></div>
+    <div class="hud-bottom"><div class="objective"><span class="objective-label">CURRENT OBJECTIVE</span><span id="objective-text">Explore the house.</span></div><div class="controls">W A S D <small>MOVE</small><br> MOUSE <small>LOOK</small><br> F <small>FLASHLIGHT</small><br> E <small>INTERACT</small><br> ESC <small>PAUSE</small></div></div>
+  </div>
+  <div id="pause" class="screen hidden"><p class="eyebrow">HOORAGAEM / PAUSED</p><h2>TAKE A<br>BREATH.</h2><button id="resume">RETURN TO THE HOUSE ↗</button><span class="pause-note">THE HOUSE IS STILL HERE.</span></div>
+  <div id="toast"></div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
