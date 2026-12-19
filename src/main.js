@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import './style.css';
 const scene=new THREE.Scene();scene.background=new THREE.Color(0xb9d8ec);scene.fog=new THREE.Fog(0xc9dfeb,32,85);
 const camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.06,70);camera.rotation.order='YXZ';
-const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,1.7));renderer.setSize(innerWidth,innerHeight);renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.12;document.querySelector('#game').appendChild(renderer.domElement);
+const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,1.7));renderer.setSize(innerWidth,innerHeight);renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.28;document.querySelector('#game').appendChild(renderer.domElement);
 const mats={};function material(n,c,r=.82,m=0){return mats[n]??(mats[n]=new THREE.MeshStandardMaterial({color:c,roughness:r,metalness:m}));}
 function noise(base,dark,light){const c=document.createElement('canvas');c.width=c.height=256;const x=c.getContext('2d');x.fillStyle=base;x.fillRect(0,0,256,256);for(let i=0;i<3600;i++){x.globalAlpha=Math.random()*.22;x.fillStyle=Math.random()>.5?light:dark;const s=Math.random()*5+1;x.fillRect(Math.random()*256,Math.random()*256,s,s);}x.globalAlpha=1;const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.colorSpace=THREE.SRGBColorSpace;return t;}
 function tex(n,b,d,l,rx=2,ry=2){const t=noise(b,d,l);t.repeat.set(rx,ry);mats[n]=new THREE.MeshStandardMaterial({map:t,roughness:.9});return mats[n];}
@@ -36,10 +36,10 @@ for(const side of [-1,1]){
 for(let z=-17;z<18;z+=3.5){box(scene,-12,.55,z,.15,1.1,.15,material('fencepost'+z,0xe7ddc8));box(scene,12,.55,z,.15,1.1,.15,material('fencepostB'+z,0xe7ddc8));}
 box(scene,-12,.75,0,.12,.12,36,wood);box(scene,12,.75,0,.12,.12,36,wood);
 box(house,0,-.18,0,16,.36,22,material('foundation',0x9a8b76));box(house,0,0,0,15.8,.12,21.8,material('subfloor',0xa88962));for(let z=-10.3;z<10.5;z+=.48)box(house,0,.01,z,15.7,.045,.455,z% .96<.2?wood:material('plank',0xa98054));
-function wall(x,y,z,w,h,d,m=material('interior-wall',0x777064)){return box(house,x,y,z,w,h,d,m);}
+function wall(x,y,z,w,h,d,m=mats.wall){return box(house,x,y,z,w,h,d,m);}
 wall(0,3.05,-10.95,16,6.1,.3);for(const side of [-7.95,7.95]){for(const [z,len] of [[-9,3.8],[0,9.9],[9,3.8]])wall(side,3.05,z,.3,6.1,len);for(const z of [-6,6]){wall(side,1.44,z,.3,2.88,2.1);wall(side,5.31,z,.3,1.58,2.1);}}wall(-5.8,3.05,10.9,4.3,6.1,.3);wall(5.8,3.05,10.9,4.3,6.1,.3);wall(0,5.1,10.9,7.3,2,.3);
 wall(-2.8,3,-4.6,.22,6,.3);wall(2.8,3,-4.6,.22,6,.3);wall(-5.35,3,1.4,5.2,6,.24);wall(5.35,3,1.4,5.2,6,.24);wall(0,3,4.8,.24,6,.3);wall(-4.1,3,6.8,7.7,6,.25);wall(4.1,3,6.8,7.7,6,.25);
-box(house,0,6.18,0,16,.24,22,material('ceiling',0xf4eee2),{cast:false});for(const x of [-7.75,7.75])box(house,x,.17,0,.12,.28,21.5,trim);for(const z of [-10.7,10.7])box(house,0,.17,z,15.6,.28,.12,trim);for(let z=-9;z<10;z+=4)box(house,0,6.03,z,15.5,.2,.22,material('beam',0xd8c7aa));
+box(house,0,6.18,0,16,.24,22,material('ceiling',0xfffcf3),{cast:false});for(const x of [-7.75,7.75])box(house,x,.17,0,.12,.28,21.5,trim);for(const z of [-10.7,10.7])box(house,0,.17,z,15.6,.28,.12,trim);for(let z=-9;z<10;z+=4)box(house,0,6.03,z,15.5,.2,.22,material('beam',0xd8c7aa));
 box(house,-4.1,7.1,0,8.4,.25,23,material('roof',0x9c8d78),{rz:-.28});box(house,4.1,7.1,0,8.4,.25,23,material('roof2',0x9c8d78),{rz:.28});
 box(house,0,5.85,11.25,5,.22,2,wood);for(let x=-2.2;x<=2.2;x+=.55)box(house,x,2.8,11.7,.12,5.6,.12,trim);box(house,0,5.65,11.7,5.2,.2,.2,trim);
 decal(house,-7.78,4.7,-5,2.3,1.5,'rgba(30,24,18,.7)',Math.PI/2,.8);decal(house,7.78,4.8,5,2,1.4,'rgba(35,25,18,.65)',-Math.PI/2,.8);
@@ -73,8 +73,90 @@ const bath=group(house,5.25,0,-1.5);box(bath,0,.22,0,4.9,.12,5.5,material('bathf
 // Clean, maintained home: intentionally no grime or damage decals.
 function vent(x,y,z,r=0){const g=group(house,x,y,z);g.rotation.y=r;box(g,0,0,0,.65,.32,.07,trim);for(let i=0;i<5;i++)box(g,0,-.12+i*.06,.05,.55,.018,.025,brass);}vent(-7.76,2.8,-8,Math.PI/2);vent(7.76,2.8,8,-Math.PI/2);
 const clock=group(house,7.75,4.6,-3.2);cyl(clock,0,0,0,.38,.38,.08,trim);cyl(clock,0,0,.06,.32,.32,.02,paper);box(clock,0,.1,.08,.018,.19,.015,black);box(clock,.08,0,.08,.16,.018,.015,black);
+
+// ---------------------------------------------------------------------------
+// Furnishing pass: layered, finished furniture and everyday household details
+// ---------------------------------------------------------------------------
+const ivory=material('detail-ivory',0xf4eee2),sage=material('detail-sage',0x879d88),
+      terracotta=material('detail-terracotta',0xb97858),steel=material('detail-steel',0x9ba5a6,.32,.65),
+      glassware=new THREE.MeshStandardMaterial({color:0xd8edf0,roughness:.12,metalness:.05,transparent:true,opacity:.48});
+function legs(p,xs,zs,y,h,w,d,m=darkWood){for(const x of xs)for(const z of zs)box(p,x,y-h/2,z,w,h,d,m);}
+function cushion(p,x,y,z,w,h,d,m){const a=box(p,x,y,z,w,h,d,m);a.geometry.dispose();a.geometry=new THREE.BoxGeometry(w,h,d,2,2,2);return a;}
+function potPlant(p,x,y,z,s=1){const g=group(p,x,y,z);cyl(g,0,.16*s,0,.16*s,.12*s,.3*s,terracotta);cyl(g,0,.32*s,0,.12*s,.12*s,.035*s,material('soil'+s,0x574431));for(let i=0;i<7;i++){const a=i*Math.PI*2/7;const leafMesh=sphere(g,Math.cos(a)*.16*s,.53*s+(i%3)*.06*s,Math.sin(a)*.16*s,.13*s,leaf,.55,1.7,.55);leafMesh.rotation.z=Math.cos(a)*-.55;leafMesh.rotation.x=Math.sin(a)*.5;}return g;}
+// Living room: proper soft furnishings, timber feet, throws and decor
+for(const x of [-1.35,1.35])for(const z of [-.34,.34])box(sofa,x,.17,z,.16,.32,.16,darkWood);
+for(const x of [-1.05,1.05]){const pillow=box(sofa,x,1.13,-.22,.62,.48,.18,sage);pillow.rotation.z=x<0?-.12:.12;box(sofa,x,1.13,-.115,.025,.28,.018,linen);}
+box(sofa,0,.64,.15,2.5,.08,.82,material('sofa-seat-shadow',0x657b70));
+const throwFold=box(sofa,.95,1.08,.22,.62,.08,.72,material('throw',0xd7c6a8));throwFold.rotation.z=-.08;
+for(const x of [-1.02,-.8,-.58])box(sofa,x,.18,.12,.045,.025,.06,brass);
+box(house,-4.9,.16,3.05,4.45,.08,3.28,material('rug-border',0xe2d7c2));
+box(house,-4.9,.205,3.05,4.1,.025,2.95,material('rug-centre',0x9caa99));
+for(let i=0;i<5;i++){box(house,-6.65+i*.87,.222,3.05,.018,.012,2.6,linen);}
+for(const x of [-6.2,-3.6]){const g=group(house,x,.23,3.05);box(g,0,0,0,.22,.015,.22,terracotta);}
+// Coffee table: lower shelf, books, tray and cup
+box(coffee,0,.24,0,2.05,.08,.92,wood);
+for(const x of [-.78,.78])for(const z of [-.32,.32])box(coffee,x,.28,z,.07,.08,.07,darkWood);
+box(coffee,.25,.72,.08,.72,.025,.42,material('tray',0x77644d));
+box(coffee,.25,.745,.08,.58,.018,.29,linen);
+cyl(coffee,.35,.84,.08,.09,.09,.14,ceramic);cyl(coffee,.35,.92,.08,.065,.065,.025,material('coffee',0x5a3929));
+const cupHandle=new THREE.Mesh(new THREE.TorusGeometry(.055,.012,8,16),ceramic);cupHandle.position.set(.45,.86,.08);coffee.add(cupHandle);
+box(coffee,-.45,.83,.05,.42,.045,.3,terracotta);
+for(let i=0;i<3;i++)box(coffee,-.45,.86+i*.025,.05,.38,.018,.26,[paper,sage,ivory][i]);
+// TV console details, speaker pair and picture-frame decor
+for(const x of [-1.05,1.05]){box(tv,x,1.35,.28,.24,.62,.18,black);for(let y=.2;y<.8;y+=.18)cyl(tv,x,1.15+y,.38,.045,.045,.025,steel);}
+box(tv,0,.5,.27,1.85,.035,.025,brass);
+for(let i=0;i<5;i++)box(shelf,-.48+i*.23,2.28,.28,.16,.35,.16,[terracotta,sage,ivory,wood,paper][i]);
+// Dining: runner, placemats, full chair backs and seat pads
+box(dining,0,1.04,0,2.45,.025,.42,linen);
+for(const x of [-1.12,1.12]){box(dining,x,1.06,0,.58,.025,.72,material('placemat'+x,0xb6a88f));cyl(dining,x,1.12,-.08,.16,.16,.025,ceramic);cyl(dining,x,1.14,-.08,.1,.1,.018,paper);cyl(dining,x+.2,1.18,.2,.045,.045,.19,glassware);}
+for(const x of [-1.4,1.4]){const c=group(dining,x,0,0);box(c,0,.6,.34,.74,.12,.12,wood);box(c,0,.84,.34,.08,.42,.08,darkWood);box(c,0,1.15,.34,.72,.65,.13,wood);for(const xx of [-.25,0,.25])box(c,xx,1.15,.42,.035,.48,.025,trim);box(c,0,.58,0,.62,.08,.62,sage);}
+// Kitchen: tile backsplash, upper-cabinet handles, sink, tap, hob and appliances
+box(kitchen,0,1.62,-.39,5.8,.95,.045,material('backsplash',0xe8e5db));
+for(let x=-2.8;x<=2.8;x+=.4)for(let y=1.25;y<2.05;y+=.4)box(kitchen,x,y,-.355,.38,.38,.018,material('backsplash-tile'+x+y,0xf3f0e7));
+for(let x=-2.7;x<=2.7;x+=1.35){box(kitchen,x,2.5,.29,1.18,.9,.62,material('upper-cabinet',0xe2d4bd));box(kitchen,x,2.5,.62,1.08,.8,.035,material('upper-door',0xf0e8da));box(kitchen,x+.4,2.5,.66,.035,.28,.035,brass);}
+box(kitchen,1.15,1.035,.02,.88,.035,.55,steel);box(kitchen,1.15,1.06,-.08,.68,.025,.34,material('sink-basin',0x8c9998));
+cyl(kitchen,1.15,1.28,-.27,.035,.035,.38,steel);const tapArc=new THREE.Mesh(new THREE.TorusGeometry(.15,.025,8,20,Math.PI),steel);tapArc.rotation.z=Math.PI;tapArc.position.set(1.15,1.42,-.27);kitchen.add(tapArc);
+for(const x of [-1.65,-1.2])for(const z of [-.22,.16])cyl(kitchen,x,1.11,z,.14,.14,.025,black);
+box(kitchen,-2.2,1.1,.17,.58,.08,.48,steel);
+for(let i=0;i<4;i++){const jar=group(kitchen,-2.6+i*.36,1.12,-.47);cyl(jar,0,.17,0,.09,.09,.32,glassware);cyl(jar,0,.35,0,.095,.095,.035,wood);}
+box(kitchen,2.55,.25,.48,.12,.5,.08,steel);box(kitchen,2.55,2.72,-.3,.72,.12,.7,trim);
+for(const x of [-2.7,2.7])box(kitchen,x,2.08,-.33,.08,.16,.08,brass);
+// Bedroom: headboard upholstery, quilt, folded duvet, bedside drawer fronts
+box(bed,0,1.45,-2.42,3.6,1.5,.22,wood);box(bed,0,1.42,-2.28,3.3,1.18,.12,material('headboard-fabric',0xb9b3a5));
+for(let x=-1.35;x<=1.35;x+=.45)box(bed,x,1.42,-2.2,.018,.92,.025,linen);
+box(bed,0,1.19,.75,3.25,.09,2.5,material('duvet',0xd5dfd2));
+for(let x=-1.2;x<=1.2;x+=.4)box(bed,x,1.24,.72,.018,.012,2.25,linen);
+box(bed,.85,1.31,1.8,1.25,.08,.65,material('folded-throw',0x8eaa9a));
+for(const x of [-.82,.82]){box(bed,x,1.38,-1.65,.98,.18,.72,ivory);box(bed,x,1.48,-1.66,.82,.045,.62,paper);}
+for(const y of [.45,.76]){box(night,0,y,.34,.52,.22,.04,wood);box(night,.2,y,.38,.04,.06,.035,brass);}
+box(night,0,1.18,.1,.48,.035,.42,linen);potPlant(house,-3.1,0,-5.1,.9);
+// Bedroom wardrobe: top trim and visible handles
+box(wardrobe,0,2.76,0,.9,.12,.9,trim);for(const x of [-.2,.2]){box(wardrobe,x,1.35,.47,.035,.42,.035,brass);}
+// Bathroom: add a proper toilet, towel rail, vanity mirror and accessories
+const toilet=group(bath,-1.45,0,.55);cyl(toilet,0,.22,0,.32,.34,.42,ceramic);box(toilet,0,.48,-.06,.64,.12,.72,ceramic);cyl(toilet,0,.56,-.06,.27,.27,.08,linen);box(toilet,0,.9,-.32,.62,.7,.16,ceramic);box(toilet,0,1.28,-.32,.66,.08,.2,trim);
+const vanity=group(bath,-1.4,0,1.95);box(vanity,0,.55,0,1.25,1.05,.58,wood);box(vanity,0,1.1,.02,1.35,.12,.68,ceramic);box(vanity,0,1.72,-.29,1.18,1.05,.05,glass);for(const x of [-.48,.48])box(vanity,x,1.72,-.25,.035,.95,.035,trim);cyl(vanity,0,1.23,-.08,.28,.28,.06,ceramic);cyl(vanity,0,1.34,-.08,.035,.035,.24,steel);
+box(bath,1.35,1.18,.4,1.35,.12,2.8,ceramic);box(bath,1.35,1.28,.4,1.2,.08,2.65,linen);
+for(let i=0;i<3;i++)box(bath,-2.05+i*.62,1.55,2.45,.52,.08,.12,[ivory,sage,terracotta][i]);
+box(bath,0,1.45,2.55,1.5,.12,.1,brass);
+// Windows: curtains, curtain rods and broad sills on each exterior wall
+for(const side of [-1,1])for(const z of [-6,6]){
+ const g=group(house,side*7.62,3.72,z);g.rotation.y=side<0?Math.PI/2:-Math.PI/2;
+ box(g,0,-.98,.12,2.5,.16,.36,trim);cyl(g,0,.98,.2,.035,.035,2.55,brass);
+ for(const x of [-1.22,1.22]){const curtain=box(g,x,0,.18,.38,1.95,.12,material('curtain'+side+z+x,0xe9e1d3));for(let f=0;f<4;f++)box(g,x-.12+f*.08,0,.26,.018,1.88,.025,linen);}
+ for(const x of [-1.1,1.1])sphere(g,x,1.0,.2,.07,brass);
+}
+// Finished wall skirting and small home details
+for(const side of [-1,1])for(const z of [-10.3,-8.5,-3,3,8.5,10.3])box(house,side*7.76,.18,z,.055,.28,1.5,trim);
+for(const x of [-7,-3,1,5])box(house,x,.17,-10.72,1.5,.28,.055,trim);
+for(const p of [[-6.7,0,7.4],[6.7,0,7.5],[3.2,0,-8.8]])potPlant(house,p[0],p[1],p[2],1.15);
+// Ceiling fixtures with warm, restrained daylight fill (not horror lighting)
+for(const [x,z] of [[-4,1],[4,1],[-4,-7],[4,-7]]){
+ const fixture=group(house,x,5.82,z);cyl(fixture,0,.08,0,.24,.24,.12,brass);cyl(fixture,0,-.02,0,.36,.36,.08,ivory);
+ const bulb=new THREE.Mesh(new THREE.SphereGeometry(.09,12,10),new THREE.MeshBasicMaterial({color:0xfff1cf}));bulb.position.y=-.1;fixture.add(bulb);
+}
+
 // Lights
-scene.add(new THREE.HemisphereLight(0xdff2ff,0x8b795e,2.0));const sun=new THREE.DirectionalLight(0xfff1d5,3.0);sun.position.set(-18,24,12);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);sun.shadow.camera.left=-22;sun.shadow.camera.right=22;sun.shadow.camera.top=22;sun.shadow.camera.bottom=-22;sun.shadow.bias=-.00025;scene.add(sun);const fill=new THREE.DirectionalLight(0xc4e2ff,.85);fill.position.set(15,12,-12);scene.add(fill);const entryLight=point(house,0,5.2,8.8,0xffe0a6,.18,7);
+scene.add(new THREE.HemisphereLight(0xf1f8ff,0xb5a58c,3.0));const sun=new THREE.DirectionalLight(0xfff4df,4.2);sun.position.set(-18,24,12);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);sun.shadow.camera.left=-22;sun.shadow.camera.right=22;sun.shadow.camera.top=22;sun.shadow.camera.bottom=-22;sun.shadow.bias=-.00025;scene.add(sun);const fill=new THREE.DirectionalLight(0xe4f2ff,1.45);fill.position.set(15,12,-12);scene.add(fill);const entryLight=point(house,0,5.2,8.8,0xffe0a6,.18,7);
 const flashlight=new THREE.SpotLight(0xffffff,0,19,Math.PI/7,.45,1.5);flashlight.visible=false;const target=new THREE.Object3D();target.position.set(0,0,-1);camera.add(flashlight);camera.add(target);flashlight.target=target;scene.add(camera);camera.add(new THREE.PointLight(0xb9c5d2,.1,2));
 const player={x:0,y:1.68,z:9.1,yaw:0,pitch:0,speed:3.15,flash:false,locked:false};camera.position.set(player.x,player.y,player.z);let started=false,paused=false,timer=0;const keys={};const prompt=document.querySelector('#prompt'),toast=document.querySelector('#toast');
 function notify(s){toast.textContent=s;toast.classList.add('show');clearTimeout(timer);timer=setTimeout(()=>toast.classList.remove('show'),2300);}
