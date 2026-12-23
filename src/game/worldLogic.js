@@ -1,0 +1,418 @@
+// Pure spatial map data, collision math, zone lookup, and collectible rules.
+// Zero DOM or Three.js dependencies so everything runs directly under node:test.
+
+export const WORLD_BOUNDS = {
+  minX: -23.0,
+  maxX: 23.0,
+  minZ: -23.0,
+  maxZ: 23.0,
+};
+
+export const HOUSE = {
+  minX: -7,
+  maxX: 7,
+  minZ: -5,
+  maxZ: 5,
+  floorY: 0.22,
+  wallHeight: 3.3,
+  wallThick: 0.3,
+  roofPeakY: 6.1,
+};
+
+export const SPAWN = {
+  x: 0,
+  z: 2.65,
+  yaw: 0,
+  pitch: 0.03,
+};
+
+export const EYE_HEIGHT = 1.62;
+export const PLAYER_RADIUS = 0.42;
+
+export const HOUSE_ROOMS = ['Living Room', 'Kitchen', 'Bedroom', 'Bathroom'];
+
+export const TASK_LIST = [
+  { id: 'rooms', label: 'Look inside all rooms' },
+  { id: 'microwave', label: 'Make food (microwave)' },
+  { id: 'generator', label: 'Check outside generator' },
+  { id: 'ac', label: 'Turn on AC' },
+];
+
+export const INTERACT_TARGETS = {
+  microwave: { x: 3.15, z: 0.62, interactRange: 2.85, label: 'Microwave' },
+  generator: { x: 8.9, z: 2.2, checkRange: 3.25, label: 'Generator' },
+  ac: { x: -4.2, z: 0.28, interactRange: 3.4, label: 'AC unit' },
+};
+
+export const POND = {
+  cx: -13.8,
+  cz: 3.2,
+  rx: 4.3,
+  rz: 5.1,
+  bridgeZ: 3.2,
+  bridgeHalfWidth: 1.05,
+};
+
+/** Smooth low-poly terrain height. Flat inside the playable yard & house footprint. */
+export function groundHeightAt(x, z) {
+  // Keep cottage + main garden flat for crisp grounding and comfortable walking
+  const dx = Math.max(0, Math.abs(x) - 18.5);
+  const dz = Math.max(0, Math.abs(z) - 18.5);
+  const outsideDist = Math.hypot(dx, dz);
+
+  // Subtle mound under the north-east windmill landmark
+  const windDist = Math.hypot(x - 11.5, z - -14.5);
+  const windmillHill = Math.max(0, 1 - windDist / 6.5);
+  const mound = windmillHill * windmillHill * 0.45;
+
+  if (outsideDist <= 0.001) return mound;
+
+  const ridge = Math.min(outsideDist, 32);
+  const wave =
+    Math.sin(x * 0.09 + 0.4) * Math.cos(z * 0.08 - 0.3) * 1.6 +
+    Math.sin((x + z) * 0.055) * 1.1;
+  return mound + Math.pow(ridge * 0.14, 1.45) * 1.65 + Math.max(-0.4, wave) * Math.min(1, outsideDist / 10);
+}
+
+/** Floor elevation for the player feet (lawn, porch, house interior, bridge, windmill mound). */
+export function walkableFloorY(x, z) {
+  const onPorch = x >= -3.1 && x <= 3.1 && z >= 5.0 && z <= 7.4;
+  const onBackDeck = x >= -3.1 && x <= 3.1 && z >= -7.4 && z <= -5.0;
+  const inHouse = x >= HOUSE.minX && x <= HOUSE.maxX && z >= HOUSE.minZ && z <= HOUSE.maxZ;
+  if (inHouse || onPorch || onBackDeck) return HOUSE.floorY;
+
+  // Front porch steps ramp (z: 7.4 -> 8.5)
+  if (x >= -2.1 && x <= 2.1 && z > 7.4 && z <= 8.5) {
+    return HOUSE.floorY * (1 - (z - 7.4) / 1.1);
+  }
+  // Back deck steps ramp (z: -7.4 -> -8.5)
+  if (x >= -2.1 && x <= 2.1 && z < -7.4 && z >= -8.5) {
+    return HOUSE.floorY * (1 - (-7.4 - z) / 1.1);
+  }
+  // Wooden footbridge over the pond
+  if (
+    Math.abs(z - POND.bridgeZ) <= POND.bridgeHalfWidth &&
+    x >= POND.cx - POND.rx - 0.8 &&
+    x <= POND.cx + POND.rx + 0.8
+  ) {
+    const t = Math.abs(x - POND.cx) / (POND.rx + 0.8);
+    return 0.08 + (1 - t * t) * 0.28;
+  }
+  return Math.max(0, groundHeightAt(x, z));
+}
+
+/** Axis-aligned solid box helper { minX, maxX, minZ, maxZ, tag? }. */
+function rect(cx, cz, w, d, tag = 'solid') {
+  return {
+    minX: cx - w / 2,
+    maxX: cx + w / 2,
+    minZ: cz - d / 2,
+    maxZ: cz + d / 2,
+    tag,
+  };
+}
+
+export const INITIAL_DOORS = [
+  {
+    id: 'front',
+    label: 'Front door',
+    hingeX: -0.85,
+    hingeZ: 5.0,
+    width: 1.7,
+    orientation: 'x', // lies along +X when closed
+    baseAngle: 0,
+    openAngle: Math.PI * 0.54, // swings inward into hallway (-Z)
+    collider: { minX: -0.85, maxX: 0.85, minZ: 4.85, maxZ: 5.15 },
+    color: 0x3b729c,
+  },
+  {
+    id: 'back',
+    label: 'Garden door',
+    hingeX: -0.85,
+    hingeZ: -5.0,
+    width: 1.7,
+    orientation: 'x', // lies along +X when closed
+    baseAngle: 0,
+    openAngle: -Math.PI * 0.54, // swings inward into hallway (+Z)
+    collider: { minX: -0.85, maxX: 0.85, minZ: -5.15, maxZ: -4.85 },
+    color: 0x3b729c,
+  },
+  {
+    id: 'bedroom',
+    label: 'Bedroom door',
+    hingeX: -1.5,
+    hingeZ: -3.1,
+    width: 1.4,
+    orientation: 'z', // rotation.y = -PI/2 maps local +X -> world +Z (spans -3.1 .. -1.7)
+    baseAngle: -Math.PI / 2,
+    openAngle: -Math.PI * 0.54, // swings inward into bedroom (-X)
+    collider: { minX: -1.65, maxX: -1.35, minZ: -3.1, maxZ: -1.7 },
+    color: 0xc28a58,
+  },
+  {
+    id: 'bathroom',
+    label: 'Bathroom door',
+    hingeX: 1.5,
+    hingeZ: -3.1,
+    width: 1.4,
+    orientation: 'z', // rotation.y = -PI/2 maps local +X -> world +Z (spans -3.1 .. -1.7)
+    baseAngle: -Math.PI / 2,
+    openAngle: Math.PI * 0.54, // swings inward into bathroom (+X)
+    collider: { minX: 1.35, maxX: 1.65, minZ: -3.1, maxZ: -1.7 },
+    color: 0xc28a58,
+  },
+];
+
+// All static solid wall & major furniture colliders matching the 3D builder exactly.
+export const STATIC_COLLIDERS = [
+  // Exterior South wall (z = 5), leaving door opening [-0.85, 0.85]
+  { minX: -7.15, maxX: -0.85, minZ: 4.82, maxZ: 5.18, tag: 'wall' },
+  { minX: 0.85, maxX: 7.15, minZ: 4.82, maxZ: 5.18, tag: 'wall' },
+  // Exterior North wall (z = -5), leaving door opening [-0.85, 0.85]
+  { minX: -7.15, maxX: -0.85, minZ: -5.18, maxZ: -4.82, tag: 'wall' },
+  { minX: 0.85, maxX: 7.15, minZ: -5.18, maxZ: -4.82, tag: 'wall' },
+  // Exterior West wall (x = -7)
+  { minX: -7.18, maxX: -6.82, minZ: -5.15, maxZ: 5.15, tag: 'wall' },
+  // Exterior East wall (x = 7)
+  { minX: 6.82, maxX: 7.18, minZ: -5.15, maxZ: 5.15, tag: 'wall' },
+
+  // Interior room dividers
+  // West hallway wall (x = -1.5): solid [-5..-3.1], door [-3.1..-1.7], solid [-1.7..1.4], open arch [1.4..3.6], solid [3.6..5]
+  { minX: -1.64, maxX: -1.36, minZ: -4.95, maxZ: -3.1, tag: 'wall' },
+  { minX: -1.64, maxX: -1.36, minZ: -1.7, maxZ: 1.4, tag: 'wall' },
+  { minX: -1.64, maxX: -1.36, minZ: 3.6, maxZ: 4.95, tag: 'wall' },
+
+  // East hallway wall (x = 1.5): solid [-5..-3.1], door [-3.1..-1.7], solid [-1.7..1.4], open arch [1.4..3.6], solid [3.6..5]
+  { minX: 1.36, maxX: 1.64, minZ: -4.95, maxZ: -3.1, tag: 'wall' },
+  { minX: 1.36, maxX: 1.64, minZ: -1.7, maxZ: 1.4, tag: 'wall' },
+  { minX: 1.36, maxX: 1.64, minZ: 3.6, maxZ: 4.95, tag: 'wall' },
+
+  // Cross walls dividing front/back rooms (z = 0)
+  { minX: -6.95, maxX: -1.5, minZ: -0.14, maxZ: 0.14, tag: 'wall' },
+  { minX: 1.5, maxX: 6.95, minZ: -0.14, maxZ: 0.14, tag: 'wall' },
+
+  // Porch pillars (kept crisp and walkable between)
+  rect(-2.9, 7.15, 0.34, 0.34, 'pillar'),
+  rect(2.9, 7.15, 0.34, 0.34, 'pillar'),
+
+  // Interior furniture colliders
+  // Living room
+  rect(-4.2, 4.15, 2.5, 0.95, 'sofa'),
+  rect(-4.2, 2.5, 1.5, 0.85, 'coffee_table'),
+  rect(-4.2, 0.65, 2.1, 0.55, 'tv_stand'),
+  rect(-6.5, 0.95, 0.6, 1.15, 'bookshelf'),
+  // Kitchen & dining
+  rect(6.35, 2.45, 0.85, 3.8, 'counter'),
+  rect(4.2, 0.62, 3.1, 0.82, 'counter'),
+  rect(6.3, 0.65, 0.9, 0.9, 'fridge'),
+  rect(3.9, 2.95, 1.55, 1.05, 'dining_table'),
+  // Bedroom
+  rect(-5.45, -2.5, 2.35, 1.9, 'bed'),
+  rect(-6.3, -4.35, 0.75, 0.75, 'nightstand'),
+  rect(-2.35, -4.45, 1.45, 0.7, 'wardrobe'),
+  // Bathroom
+  rect(5.75, -4.15, 1.95, 1.05, 'tub'),
+  rect(5.9, -1.0, 0.9, 0.75, 'toilet'),
+  rect(2.5, -4.4, 1.25, 0.65, 'vanity'),
+
+  // Outdoor props
+  rect(8.9, 2.2, 1.3, 1.7, 'generator'),
+  rect(13.5, 1.8, 2.4, 1.2, 'veggie_bed'),
+  rect(13.5, -0.4, 2.4, 1.2, 'veggie_bed'),
+  rect(12.2, -7.2, 1.8, 1.8, 'patio_table'),
+  rect(-7.5, -13.5, 1.5, 1.5, 'campfire'),
+  rect(11.5, -14.5, 2.6, 2.6, 'windmill'),
+];
+
+/** Returns the human-readable zone name for the HUD badge. */
+export function getZoneName(x, z) {
+  if (x >= -6.9 && x <= -1.5 && z >= 0 && z <= 4.9) return 'Living Room';
+  if (x >= 1.5 && x <= 6.9 && z >= 0 && z <= 4.9) return 'Kitchen';
+  if (x >= -6.9 && x <= -1.5 && z >= -4.9 && z < 0) return 'Bedroom';
+  if (x >= 1.5 && x <= 6.9 && z >= -4.9 && z < 0) return 'Bathroom';
+  if (x > -1.5 && x < 1.5 && z >= -5 && z <= 5) return 'Hallway';
+  if (x >= -3.1 && x <= 3.1 && z > 5 && z <= 7.5) return 'Front Porch';
+  if (x >= -3.1 && x <= 3.1 && z < -5 && z >= -7.5) return 'Back Deck';
+  const pd = Math.hypot((x - POND.cx) / (POND.rx + 1.8), (z - POND.cz) / (POND.rz + 1.8));
+  if (pd <= 1.0) return 'Lily Pond';
+  if (Math.hypot(x - 11.5, z - -14.5) <= 6.2) return 'Windmill Hill';
+  if (Math.hypot(x - -7.5, z - -13.5) <= 5.5) return 'Campfire Glade';
+  if (Math.hypot(x - INTERACT_TARGETS.generator.x, z - INTERACT_TARGETS.generator.z) <= 3.35) {
+    return 'Generator';
+  }
+  if (x >= 9.5 && z >= -2.5 && z <= 4.0) return 'Veggie Garden';
+  if (x >= 9.0 && z < -4.0 && z >= -10.0) return 'Patio';
+  return 'Sunny Garden';
+}
+
+/** True when player is close enough to verify the outdoor generator is working. */
+export function isNearGenerator(x, z) {
+  return (
+    Math.hypot(x - INTERACT_TARGETS.generator.x, z - INTERACT_TARGETS.generator.z) <=
+    INTERACT_TARGETS.generator.checkRange
+  );
+}
+
+/**
+ * Updates seenRooms with any house room the player has entered or looked cleanly into
+ * through an open archway or open interior door. Returns array of newly discovered rooms.
+ */
+export function updateSeenRooms(seenRooms, x, z, yaw, openDoorIds) {
+  const newlySeen = [];
+  const mark = (room) => {
+    if (!seenRooms.has(room)) {
+      seenRooms.add(room);
+      newlySeen.push(room);
+    }
+  };
+
+  // Direct entry inside any of the 4 rooms
+  const zone = getZoneName(x, z);
+  if (HOUSE_ROOMS.includes(zone)) {
+    mark(zone);
+  }
+
+  // Forward horizontal look vector matching Three.js camera yaw (-sin, -cos)
+  const fx = -Math.sin(yaw);
+  const fz = -Math.cos(yaw);
+  const inHall = x > -1.5 && x < 1.5 && z >= -4.9 && z <= 4.9;
+
+  if (inHall) {
+    // Open archways into Living Room (-X) and Kitchen (+X) span z = [1.4 .. 3.6]
+    if (z >= 0.4 && z <= 4.3 && Math.abs(fz) < 0.88) {
+      if (fx < -0.45) mark('Living Room');
+      if (fx > 0.45) mark('Kitchen');
+    }
+    // Interior bedroom / bathroom doors span z = [-3.1 .. -1.7]
+    if (z >= -4.2 && z <= -0.6 && Math.abs(fz) < 0.88) {
+      if (fx < -0.45 && openDoorIds.has('bedroom')) mark('Bedroom');
+      if (fx > 0.45 && openDoorIds.has('bathroom')) mark('Bathroom');
+    }
+  }
+
+  return newlySeen;
+}
+
+/** True when (x, z) is inside deep pond water and NOT on the footbridge. */
+export function isInPondWater(x, z, radius = PLAYER_RADIUS) {
+  if (Math.abs(z - POND.bridgeZ) <= POND.bridgeHalfWidth - 0.1) return false;
+  const nx = (x - POND.cx) / Math.max(0.5, POND.rx - radius * 0.2);
+  const nz = (z - POND.cz) / Math.max(0.5, POND.rz - radius * 0.2);
+  return nx * nx + nz * nz < 1;
+}
+
+/** Checks if a circle (x, z, radius) overlaps an axis-aligned box. */
+export function circleHitsRect(x, z, radius, r) {
+  const closestX = Math.max(r.minX, Math.min(x, r.maxX));
+  const closestZ = Math.max(r.minZ, Math.min(z, r.maxZ));
+  const dx = x - closestX;
+  const dz = z - closestZ;
+  return dx * dx + dz * dz < radius * radius;
+}
+
+/**
+ * Resolves circle movement from (x, z) to (targetX, targetZ) with smooth wall sliding
+ * against world bounds, static colliders, closed doors, and the pond water.
+ */
+export function resolvePlayerMove(x, z, targetX, targetZ, openDoorIds, radius = PLAYER_RADIUS) {
+  const isBlocked = (px, pz) => {
+    if (
+      px < WORLD_BOUNDS.minX + radius ||
+      px > WORLD_BOUNDS.maxX - radius ||
+      pz < WORLD_BOUNDS.minZ + radius ||
+      pz > WORLD_BOUNDS.maxZ - radius
+    ) {
+      return true;
+    }
+    if (isInPondWater(px, pz, radius)) return true;
+    for (let i = 0; i < STATIC_COLLIDERS.length; i++) {
+      if (circleHitsRect(px, pz, radius, STATIC_COLLIDERS[i])) return true;
+    }
+    for (let i = 0; i < INITIAL_DOORS.length; i++) {
+      const door = INITIAL_DOORS[i];
+      if (!openDoorIds.has(door.id) && circleHitsRect(px, pz, radius, door.collider)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  let outX = x;
+  let outZ = z;
+  const dist = Math.hypot(targetX - x, targetZ - z);
+  const steps = Math.max(1, Math.ceil(dist / 0.14));
+  const stepX = (targetX - x) / steps;
+  const stepZ = (targetZ - z) / steps;
+  for (let s = 0; s < steps; s++) {
+    const nx = outX + stepX;
+    if (!isBlocked(nx, outZ)) outX = nx;
+    const nz = outZ + stepZ;
+    if (!isBlocked(outX, nz)) outZ = nz;
+  }
+  return { x: outX, z: outZ };
+}
+
+/** Formats elapsed seconds as MM:SS. */
+export function formatClock(seconds) {
+  const s = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(s / 60);
+  const secs = s % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+export const PARENTS_START = {
+  x: 0.08,
+  z: 4.05,
+  motherX: -0.34,
+  fatherX: 0.48,
+  interactRange: 2.85,
+  label: 'Mom & Dad',
+};
+
+export const PARENT_DIALOGUE = [
+  { speaker: 'Mother', role: 'mother', text: 'alright boi were going on a real buissness trip this time fr' },
+  { speaker: 'Father', role: 'father', text: 'there is snacks and food on fridge and make sure the house is tidy' },
+  { speaker: 'Father', role: 'father', text: 'or else ima whop your--!' },
+  { speaker: 'Mother', role: 'mother', text: 'ah ah ! just make sure your doing fine kay?' },
+  { speaker: 'You', role: 'you', text: 'yea sure whatever buh bye ! make sure to come late kay?' },
+  { speaker: 'Mother & Father', role: 'both', text: 'sureeeee' },
+  {
+    speaker: 'You',
+    role: 'you',
+    text: 'huh thats weird, all they do is vibe code apps in house and now buissness trip somthing fishy... well idc',
+  },
+];
+
+/**
+ * Pure walk-out path for Mother & Father leaving through the front door.
+ * progress goes from 0 (inside hallway facing north) to 1 (outside front gate).
+ */
+export function stepParentsWalk(progress, dt, duration = 8.5) {
+  const next = Math.min(1, Math.max(0, progress + dt / duration));
+  const turnEnd = 0.09;
+
+  // Turn smoothly from facing player (PI, -Z) to facing front door (0, +Z)
+  const turnT = Math.min(1, next / turnEnd);
+  const yaw = Math.PI * (1 - turnT);
+
+  // Move straight out the front door and down the garden path
+  const walkT = next <= turnEnd ? 0 : (next - turnEnd) / (1 - turnEnd);
+  const z = PARENTS_START.z + walkT * 18.4; // 4.05 -> 22.45 (past gate at 21.5)
+
+  // Narrow slightly inside doorframe [-0.85, 0.85], widen slightly on garden lawn
+  const squeeze = z < 6.4 ? 0.3 : 0.44;
+  const sideLerp = Math.min(1, Math.max(0, (z - 5.6) / 1.8));
+  const halfGap = 0.3 + (squeeze - 0.3) * sideLerp;
+
+  return {
+    progress: next,
+    z,
+    yaw,
+    motherX: -halfGap,
+    fatherX: halfGap,
+    walking: next > turnEnd && next < 1,
+    shouldOpenDoor: next >= 0.01 && next < 0.28,
+    shouldCloseDoor: next >= 0.28 && next < 0.33,
+    done: next >= 1,
+  };
+}

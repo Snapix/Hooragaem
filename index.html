@@ -3,30 +3,162 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#eaf2e6" />
-  <meta name="description" content="Hooragaem — a bright, walkable family home." />
-  <title>HOORAGAEM — A Sunny Day</title>
+  <meta name="theme-color" content="#b5cad4" />
+  <meta name="description" content="Hooragaem — a quiet low-poly cottage and calm garden to wander." />
+  <title>HOORAGAEM — A Quiet Day</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Oswald:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Oswald:wght@500;600;700&display=swap" rel="stylesheet">
 </head>
-<body>
-  <div id="game"></div>
-  <div id="vignette"></div>
-  <div id="grain"></div>
-  <section id="intro" class="screen">
-    <div class="intro-mark">H / 001</div>
-    <div class="intro-copy"><p class="eyebrow">A QUIET DAY AT HOME</p><h1>THE<br><span>HOUSE</span></h1><p class="intro-desc">A little house, a sunny garden, and a day to explore.</p><button id="start">EXPLORE THE HOUSE <span>↗</span></button></div>
-    <div class="intro-foot"><span>HOORAGAEM PROJECT</span><span>A BRIGHT DAY</span></div>
+<body data-state="title">
+  <div id="game" data-testid="game-canvas-mount"></div>
+
+  <!-- Title Screen Overlay (Live 3D Cottage Flyover Behind) -->
+  <section id="intro" class="title-screen" aria-label="Title screen">
+    <div class="title-panel">
+      <svg class="title-emblem" viewBox="0 0 436 116" width="396" height="106" role="img" aria-label="Hooragaem">
+        <!-- Low-poly cottage icon mark -->
+        <g transform="translate(6, 16)">
+          <polygon points="36,2 2,34 70,34" fill="#a65f4d" stroke="#2c382f" stroke-width="3" stroke-linejoin="round"/>
+          <polygon points="36,2 70,34 52,34" fill="#884c3d"/>
+          <rect x="10" y="34" width="52" height="38" fill="#e0d9c8" stroke="#2c382f" stroke-width="3" stroke-linejoin="round"/>
+          <rect x="30" y="48" width="12" height="24" fill="#425f73" stroke="#2c382f" stroke-width="2.5"/>
+          <rect x="16" y="43" width="9" height="9" fill="#94b5c4" stroke="#2c382f" stroke-width="2"/>
+          <rect x="47" y="43" width="9" height="9" fill="#94b5c4" stroke="#2c382f" stroke-width="2"/>
+          <polygon points="56,6 64,6 64,22 56,16" fill="#8b5344" stroke="#2c382f" stroke-width="2.5" stroke-linejoin="round"/>
+        </g>
+        <!-- Bold display wordmark -->
+        <text x="90" y="67" font-family="Oswald, sans-serif" font-weight="700" font-size="54" letter-spacing="1.5" fill="#2c382f" stroke="#f0ebe0" stroke-width="6" paint-order="stroke fill">HOORAGAEM</text>
+        <text x="92" y="94" font-family="DM Mono, monospace" font-weight="500" font-size="13" letter-spacing="3.2" fill="#4c5c4e">THE QUIET COTTAGE</text>
+      </svg>
+
+      <p class="title-sub">A calm low-poly cottage, a lily pond, and a garden to wander at your own pace.</p>
+
+      <div class="title-actions">
+        <button id="start" type="button" class="btn-primary" data-start="true">Enter House</button>
+      </div>
+    </div>
+
+    <div class="title-hint">WASD / Arrows Move &nbsp;·&nbsp; Mouse or Drag Look &nbsp;·&nbsp; E Interact &nbsp;·&nbsp; F Light &nbsp;·&nbsp; Esc Pause</div>
   </section>
-  <div id="hud" class="hidden">
-    <div class="hud-top"><span class="chapter">THE HOUSE <i>/</i> DAYTIME</span><span id="clock">11:47 AM</span></div>
-    <div id="crosshair"></div>
-    <div id="prompt"></div>
-    <div class="hud-bottom"><div class="objective"><span class="objective-label">CURRENT OBJECTIVE</span><span id="objective-text">Explore the house.</span></div><div class="controls">W A S D <small>MOVE</small><br> MOUSE <small>LOOK</small><br> F <small>FLASHLIGHT</small><br> E <small>INTERACT</small><br> ESC <small>PAUSE</small></div></div>
+
+  <!-- Playing HUD -->
+  <div id="hud" class="hud hidden" aria-hidden="false">
+    <div class="hud-top">
+      <div class="hud-left-col">
+        <div class="hud-left">
+          <span id="zone-name" class="hud-zone">Hallway</span>
+          <span class="hud-sep" aria-hidden="true">·</span>
+          <span id="clock" class="hud-clock" aria-label="Elapsed time">00:00</span>
+        </div>
+
+        <aside id="task-panel" class="task-panel" aria-label="Tasks">
+          <div class="task-head">
+            <span class="task-title">Tasks</span>
+            <span id="task-progress" class="task-progress">0/4</span>
+          </div>
+          <ul class="task-list">
+            <li class="task-item" data-task="rooms">
+              <span class="task-check" aria-hidden="true"></span>
+              <span class="task-label">Look inside all rooms</span>
+              <span id="rooms-count" class="task-meta">0/4</span>
+            </li>
+            <li class="task-item" data-task="microwave">
+              <span class="task-check" aria-hidden="true"></span>
+              <span class="task-label">Make food (microwave)</span>
+            </li>
+            <li class="task-item" data-task="generator">
+              <span class="task-check" aria-hidden="true"></span>
+              <span class="task-label">Check outside generator</span>
+            </li>
+            <li class="task-item" data-task="ac">
+              <span class="task-check" aria-hidden="true"></span>
+              <span class="task-label">Turn on AC</span>
+            </li>
+          </ul>
+        </aside>
+      </div>
+
+      <div class="hud-right">
+        <div class="hud-utils">
+          <button id="btn-mute" type="button" class="icon-btn" tabindex="-1" title="Mute audio (M)" aria-label="Mute audio">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path d="M11 5L6 9H3v6h3l5 4V5z" fill="#2c382f"/>
+              <path id="mute-waves" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" stroke="#2c382f" stroke-width="2" fill="none" stroke-linecap="round"/>
+              <path id="mute-slash" class="hidden" d="M16 9l6 6M22 9l-6 6" stroke="#a65f4d" stroke-width="2.2" stroke-linecap="round"/>
+            </svg>
+          </button>
+          <button id="btn-pause" type="button" class="icon-btn" tabindex="-1" title="Pause (P)" aria-label="Pause game">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <rect x="6" y="5" width="4" height="14" rx="1" fill="#2c382f"/>
+              <rect x="14" y="5" width="4" height="14" rx="1" fill="#2c382f"/>
+            </svg>
+          </button>
+          <button id="btn-restart" type="button" class="icon-btn" tabindex="-1" title="Restart (R)" aria-label="Reset position">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path d="M4 12a8 8 0 1 1 2.3 5.7M4 12V7m0 5h5" stroke="#2c382f" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="crosshair" aria-hidden="true"></div>
+    <div id="prompt" class="hud-prompt" aria-live="polite"></div>
+
+    <div class="hud-bottom">
+      <div class="minimap-wrap" aria-label="Garden map">
+        <canvas id="minimap" width="144" height="144" data-testid="minimap"></canvas>
+      </div>
+      <div class="hud-keys">
+        <span><kbd>WASD</kbd> Move</span>
+        <span><kbd>Mouse</kbd> Look</span>
+        <span><kbd>E</kbd> Use</span>
+        <span><kbd>F</kbd> Light</span>
+        <span><kbd>P</kbd> Pause</span>
+      </div>
+    </div>
   </div>
-  <div id="pause" class="screen hidden"><p class="eyebrow">HOORAGAEM / PAUSED</p><h2>TAKE A<br>BREATH.</h2><button id="resume">RETURN TO THE HOUSE ↗</button><span class="pause-note">TAKE YOUR TIME.</span></div>
-  <div id="toast"></div>
+
+  <!-- Pause Modal -->
+  <section id="pause" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pause-title">
+    <div class="modal-card">
+      <div class="modal-kicker">Paused</div>
+      <h2 id="pause-title">Take a Break</h2>
+      <div class="stat-row">
+        <div class="stat-box">
+          <span class="stat-val" id="pause-tasks">0/4</span>
+          <span class="stat-lbl">Tasks</span>
+        </div>
+        <div class="stat-box">
+          <span class="stat-val" id="pause-zone">Hallway</span>
+          <span class="stat-lbl">Location</span>
+        </div>
+        <div class="stat-box">
+          <span class="stat-val" id="pause-time">00:00</span>
+          <span class="stat-lbl">Time</span>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button id="resume" type="button" class="btn-primary">Resume</button>
+        <button id="pause-restart" type="button" class="btn-secondary">Reset</button>
+        <button id="pause-title-btn" type="button" class="btn-ghost">Title</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="dialogue" class="dialogue-box hidden" role="dialog" aria-modal="false" aria-label="Conversation">
+    <div class="dialogue-head">
+      <span id="dialogue-speaker" class="dialogue-speaker">Mother</span>
+      <span id="dialogue-step" class="dialogue-step">1/7</span>
+    </div>
+    <p id="dialogue-text" class="dialogue-text"></p>
+    <div class="dialogue-actions">
+      <button id="dialogue-next" type="button" class="btn-dialogue">Next <kbd>E</kbd></button>
+    </div>
+  </section>
+
+  <div id="toast" role="status" aria-live="polite"></div>
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>
