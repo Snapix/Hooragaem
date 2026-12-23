@@ -106,4 +106,33 @@ export class SoundEngine {
     this._tone({ freq: 523.25, dur: 0.12, type: 'triangle', gain: 0.055 });
     this._tone({ freq: 659.25, dur: 0.18, type: 'triangle', gain: 0.055, delay: 0.09 });
   }
+
+  playGlitchHit() {
+    this._tone({ freq: 92, endFreq: 42, dur: 1.15, type: 'sawtooth', gain: 0.065 });
+    this._tone({ freq: 138.59, endFreq: 61.74, dur: 0.95, type: 'triangle', gain: 0.055, delay: 0.03 });
+    this._tone({ freq: 311, endFreq: 185, dur: 0.42, type: 'square', gain: 0.022, delay: 0.06 });
+  }
+
+  playGlitchTick(stepIdx = 0) {
+    const base = 110 + ((stepIdx * 37) % 130);
+    this._tone({ freq: base, endFreq: base * 0.58, dur: 0.14, type: 'sawtooth', gain: 0.032 });
+    this._tone({ freq: base * 2.1, endFreq: base * 1.4, dur: 0.07, type: 'square', gain: 0.015, delay: 0.04 });
+  }
+
+  playDoorKnock() {
+    // Heavy double knock on the wooden front door
+    for (const d of [0, 0.24]) {
+      this._tone({ freq: 118, endFreq: 56, dur: 0.11, type: 'triangle', gain: 0.22, delay: d });
+      this._tone({ freq: 245, endFreq: 95, dur: 0.055, type: 'square', gain: 0.07, delay: d });
+    }
+  }
+
+  playPickup() {
+    this._tone({ freq: 440, endFreq: 660, dur: 0.1, type: 'sine', gain: 0.06 });
+    this._tone({ freq: 660, endFreq: 880, dur: 0.12, type: 'triangle', gain: 0.045, delay: 0.06 });
+  }
+
+  playTvToggle(on) {
+    this._tone({ freq: on ? 320 : 260, endFreq: on ? 540 : 120, dur: 0.1, type: 'triangle', gain: 0.055 });
+  }
 }

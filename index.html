@@ -12,6 +12,13 @@
 </head>
 <body data-state="title">
   <div id="game" data-testid="game-canvas-mount"></div>
+  <div id="glitch-overlay" class="glitch-overlay hidden" aria-hidden="true">
+    <div class="glitch-scanlines"></div>
+    <div class="glitch-band glitch-band-a"></div>
+    <div class="glitch-band glitch-band-b"></div>
+    <div class="glitch-band glitch-band-c"></div>
+  </div>
+  <div id="sleep-overlay" class="sleep-overlay hidden" aria-hidden="true"></div>
 
   <!-- Title Screen Overlay (Live 3D Cottage Flyover Behind) -->
   <section id="intro" class="title-screen" aria-label="Title screen">
@@ -52,35 +59,22 @@
           <span id="clock" class="hud-clock" aria-label="Elapsed time">00:00</span>
         </div>
 
-        <aside id="task-panel" class="task-panel" aria-label="Tasks">
+        <aside id="task-panel" class="task-panel" aria-label="Current task">
           <div class="task-head">
-            <span class="task-title">Tasks</span>
-            <span id="task-progress" class="task-progress">0/4</span>
+            <span class="task-title">Task</span>
+            <span id="task-progress" class="task-progress">1/4</span>
           </div>
-          <ul class="task-list">
-            <li class="task-item" data-task="rooms">
-              <span class="task-check" aria-hidden="true"></span>
-              <span class="task-label">Look inside all rooms</span>
-              <span id="rooms-count" class="task-meta">0/4</span>
-            </li>
-            <li class="task-item" data-task="microwave">
-              <span class="task-check" aria-hidden="true"></span>
-              <span class="task-label">Make food (microwave)</span>
-            </li>
-            <li class="task-item" data-task="generator">
-              <span class="task-check" aria-hidden="true"></span>
-              <span class="task-label">Check outside generator</span>
-            </li>
-            <li class="task-item" data-task="ac">
-              <span class="task-check" aria-hidden="true"></span>
-              <span class="task-label">Turn on AC</span>
-            </li>
-          </ul>
+          <div class="task-item">
+            <span class="task-check" aria-hidden="true"></span>
+            <span id="active-task-label" class="task-label">Look inside all rooms</span>
+            <span id="active-task-meta" class="task-meta">0/4</span>
+          </div>
         </aside>
       </div>
 
       <div class="hud-right">
         <div class="hud-utils">
+          <button id="btn-skip-tasks" type="button" class="btn-skip-top" tabindex="-1" data-testid="skip-tutorial" title="Skip tutorial tasks">Skip Tasks</button>
           <button id="btn-mute" type="button" class="icon-btn" tabindex="-1" title="Mute audio (M)" aria-label="Mute audio">
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
               <path d="M11 5L6 9H3v6h3l5 4V5z" fill="#2c382f"/>
@@ -106,17 +100,38 @@
     <div id="crosshair" aria-hidden="true"></div>
     <div id="prompt" class="hud-prompt" aria-live="polite"></div>
 
-    <div class="hud-bottom">
-      <div class="minimap-wrap" aria-label="Garden map">
-        <canvas id="minimap" width="144" height="144" data-testid="minimap"></canvas>
-      </div>
-      <div class="hud-keys">
-        <span><kbd>WASD</kbd> Move</span>
-        <span><kbd>Mouse</kbd> Look</span>
-        <span><kbd>E</kbd> Use</span>
-        <span><kbd>F</kbd> Light</span>
-        <span><kbd>P</kbd> Pause</span>
-      </div>
+    <!-- Bottom Hotbar: 3 Item Slots + INV Button -->
+    <div id="hotbar" class="hotbar" data-testid="hotbar" aria-label="Item hotbar">
+      <button id="slot-1" type="button" class="hotbar-slot empty" data-slot="1" title="Heated Food (1)">
+        <span class="slot-num">1</span>
+        <svg class="slot-icon" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+          <path d="M4 11h16v2a6 6 0 0 1-6 6h-4a6 6 0 0 1-6-6v-2z" fill="#c9755a" stroke="#2c382f" stroke-width="1.8" stroke-linejoin="round"/>
+          <path d="M6 11a6 4 0 0 1 12 0" fill="#e6cfa3" stroke="#2c382f" stroke-width="1.6"/>
+          <path d="M9 7c0-1 .7-1.5.7-2.5M12.5 7c0-1 .7-1.5.7-2.5M15.8 7c0-1 .7-1.5.7-2.5" stroke="#586659" stroke-width="1.5" fill="none" stroke-linecap="round"/>
+        </svg>
+        <span class="slot-label">Empty</span>
+      </button>
+      <button id="slot-2" type="button" class="hotbar-slot" data-slot="2" title="Flashlight (2 / F)">
+        <span class="slot-num">2</span>
+        <svg class="slot-icon" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+          <path d="M7 9l4-4h2l4 4v2H7V9z" fill="#cfac57" stroke="#2c382f" stroke-width="1.8" stroke-linejoin="round"/>
+          <rect x="9" y="11" width="6" height="9" rx="1.5" fill="#4c6b80" stroke="#2c382f" stroke-width="1.8"/>
+          <circle cx="12" cy="14.5" r="1.2" fill="#f0ebe0"/>
+        </svg>
+        <span class="slot-label">Light</span>
+      </button>
+      <button id="slot-3" type="button" class="hotbar-slot" data-slot="3" title="House Key (3)">
+        <span class="slot-num">3</span>
+        <svg class="slot-icon" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+          <circle cx="8.5" cy="12" r="4.2" fill="#cfac57" stroke="#2c382f" stroke-width="1.8"/>
+          <circle cx="8.5" cy="12" r="1.4" fill="#f0ebe0"/>
+          <path d="M12.7 12h7.3v2.6h-2.1v-1.2h-1.8v1.2h-1.8V12z" fill="#cfac57" stroke="#2c382f" stroke-width="1.6" stroke-linejoin="round"/>
+        </svg>
+        <span class="slot-label">Key</span>
+      </button>
+      <button id="btn-inv" type="button" class="btn-inv" data-testid="inv-button" title="Inventory (I)">
+        <span>INV</span>
+      </button>
     </div>
   </div>
 
@@ -155,6 +170,17 @@
     <p id="dialogue-text" class="dialogue-text"></p>
     <div class="dialogue-actions">
       <button id="dialogue-next" type="button" class="btn-dialogue">Next <kbd>E</kbd></button>
+    </div>
+  </section>
+
+  <section id="inventory-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="inv-title">
+    <div class="modal-card inv-card">
+      <div class="modal-kicker">Bag</div>
+      <h2 id="inv-title">Inventory</h2>
+      <div id="inv-list" class="inv-list"></div>
+      <div class="modal-actions">
+        <button id="btn-inv-close" type="button" class="btn-primary">Close</button>
+      </div>
     </div>
   </section>
 

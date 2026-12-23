@@ -38,10 +38,43 @@ export const TASK_LIST = [
   { id: 'ac', label: 'Turn on AC' },
 ];
 
+/** Returns the first incomplete task (with 1-based step index), or null when all are done. */
+export function getActiveTask(completedTasks) {
+  for (let i = 0; i < TASK_LIST.length; i++) {
+    if (!completedTasks.has(TASK_LIST[i].id)) {
+      return { ...TASK_LIST[i], step: i + 1, total: TASK_LIST.length };
+    }
+  }
+  return null;
+}
+
+/** True when (x, z) lies strictly inside the cottage walls. */
+export function isInsideHouse(x, z) {
+  return x > HOUSE.minX && x < HOUSE.maxX && z > HOUSE.minZ && z < HOUSE.maxZ;
+}
+
+/** Pure sphere-distance camera culling check (returns true when object is safely beyond view range). */
+export function shouldCullByDistance(camX, camZ, objX, objZ, objRadius, maxDist) {
+  const dx = objX - camX;
+  const dz = objZ - camZ;
+  const limit = maxDist + objRadius;
+  return dx * dx + dz * dz > limit * limit;
+}
+
 export const INTERACT_TARGETS = {
   microwave: { x: 3.15, z: 0.62, interactRange: 2.85, label: 'Microwave' },
   generator: { x: 8.9, z: 2.2, checkRange: 3.25, label: 'Generator' },
   ac: { x: -4.2, z: 0.28, interactRange: 3.4, label: 'AC unit' },
+  tv: { x: -4.2, z: 0.65, interactRange: 3.2, label: 'TV' },
+  sofa: { x: -4.2, z: 4.15, interactRange: 3.0, label: 'Sofa' },
+};
+
+export const HOTEL_ORIGIN = { x: 0, y: 0, z: -85 };
+
+export const HOTBAR_ITEMS = {
+  food: { id: 'food', name: 'Heated Food', desc: 'Warm bowl taken from the kitchen oven.' },
+  flashlight: { id: 'flashlight', name: 'Flashlight', desc: 'Portable lantern. Press F or 2 to toggle.' },
+  key: { id: 'key', name: 'House Key', desc: 'Brass key to the front door of the cottage.' },
 };
 
 export const POND = {
@@ -369,6 +402,17 @@ export const PARENTS_START = {
   label: 'Mom & Dad',
 };
 
+// Living room sofa at (-4.2, 4.15) facing north (-Z); Mother & Father sit discussing until tasks finish.
+export const PARENTS_SOFA = {
+  motherX: -4.74,
+  fatherX: -3.66,
+  z: 4.06,
+  seatY: HOUSE.floorY + 0.57, // cushion top height (~0.79)
+  interactRange: 3.2,
+  motherYaw: Math.PI - 0.34, // turned slightly inward toward Father
+  fatherYaw: Math.PI + 0.34, // turned slightly inward toward Mother
+};
+
 export const PARENT_DIALOGUE = [
   { speaker: 'Mother', role: 'mother', text: 'alright boi were going on a real buissness trip this time fr' },
   { speaker: 'Father', role: 'father', text: 'there is snacks and food on fridge and make sure the house is tidy' },
@@ -382,6 +426,173 @@ export const PARENT_DIALOGUE = [
     text: 'huh thats weird, all they do is vibe code apps in house and now buissness trip somthing fishy... well idc',
   },
 ];
+
+export const GLITCH_DELAY_SEC = 5.0;
+export const GLITCH_DURATION_SEC = 10.0;
+
+export const POST_GLITCH_DIALOGUE = [
+  { speaker: 'You', role: 'you', text: 'wtf was that??!!!' },
+  { speaker: 'You', role: 'you', text: 'i saw my whole house colliding !' },
+  { speaker: 'You', role: 'you', text: 'was that a seizure dream?' },
+  { speaker: 'You', role: 'you', text: 'i do have seizure sometimes it may ocur' },
+  {
+    speaker: 'You',
+    role: 'you',
+    text: 'OR AM I IN A GAME ACTING AS A MAIN CHARATER AND A USER IS CONTROLLING ME TO FACE WEIRD HORROR CHALLENGES?',
+  },
+  { speaker: 'You', role: 'you', text: 'nah im overthinking imma go eat the heated food' },
+];
+
+export const KNOCK_WAKE_DIALOGUE = [
+  { speaker: 'You', role: 'you', text: 'whod be at the door ? i live in a hill crator (sigh)' },
+];
+
+export const DOOR_CHECK_DIALOGUE = [
+  { speaker: 'You', role: 'you', text: 'heyo who is there ? dont play with me gang .....' },
+  { speaker: 'You', role: 'you', text: 'ok its time to have dinner and sleep' },
+];
+
+export const HOTEL_DIALOGUE = [
+  { speaker: 'Mother', role: 'mother', shot: 'wide', text: 'we finally left that place huh?' },
+  { speaker: 'Father', role: 'father', shot: 'father_walk', text: 'yea we have' },
+  { speaker: 'Father', role: 'father', shot: 'father_closeup', text: 'we finally left that place' },
+  { speaker: 'Mother', role: 'mother', shot: 'mother_angle', text: 'the guy said that place is conqured by a entity ?' },
+  { speaker: 'Father', role: 'father', shot: 'father_twitch', twitch: true, text: 'dont ! say that WORD ! , BUT YEA' },
+  { speaker: 'Mother', role: 'mother', shot: 'mother_two', text: 'we left our son in there and to be straight' },
+  { speaker: 'Mother', role: 'mother', shot: 'mother_tight', text: 'we abandand him' },
+  {
+    speaker: 'Father',
+    role: 'father',
+    shot: 'father_closeup_dark',
+    text: 'the guy told us the EnTitY need a scarifice and a snack to stisfys its needs',
+  },
+  {
+    speaker: 'Mother',
+    role: 'mother',
+    shot: 'two_shot_pull',
+    text: 'we still have Our doughter in uk ,so we still haave a happy family',
+  },
+];
+
+/** Returns the current post-glitch story objective label (or null when inactive/finished). */
+export function getStoryObjective(storyStage, { tvOn = false } = {}) {
+  if (storyStage === 'take_food') return { progress: '1/3', label: 'Take out food from oven' };
+  if (storyStage === 'tv_sit') {
+    return {
+      progress: '2/3',
+      label: tvOn ? 'Sit on sofa with food' : 'Turn on TV & sit with food',
+    };
+  }
+  if (storyStage === 'check_door') return { progress: '3/3', label: 'Check front door' };
+  return null;
+}
+
+/**
+ * Pure walk path from the living room sofa to the front door once beginner tasks are done.
+ * Glides cleanly through the lane between sofa (z>=3.68) and coffee table (z<=2.92) at z=3.26,
+ * then exits straight through the open living-room archway [z: 1.4..3.6] into the hallway.
+ */
+export function stepParentsToDoor(progress, dt, duration = 5.2) {
+  const next = Math.min(1, Math.max(0, progress + dt / duration));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const smooth = (t) => t * t * (3 - 2 * t);
+
+  // Segments: [0..0.14] step forward clear of sofa, [0.14..0.76] walk east through arch, [0.76..0.92] move to door spot, [0.92..1] turn to face player
+  let motherX = PARENTS_SOFA.motherX;
+  let fatherX = PARENTS_SOFA.fatherX;
+  let z = PARENTS_SOFA.z;
+  let yaw = Math.PI;
+  let walking = false;
+
+  if (next < 0.14) {
+    const t = smooth(next / 0.14);
+    z = lerp(PARENTS_SOFA.z, 3.26, t);
+    motherX = lerp(PARENTS_SOFA.motherX, -4.55, t);
+    fatherX = lerp(PARENTS_SOFA.fatherX, -3.85, t);
+    yaw = Math.PI;
+    walking = true;
+  } else if (next < 0.76) {
+    const t = smooth((next - 0.14) / 0.62);
+    // Father leads slightly on east side so they never overlap walking sideways
+    fatherX = lerp(-3.85, PARENTS_START.fatherX, t);
+    motherX = lerp(-4.55, PARENTS_START.motherX, t);
+    z = 3.26;
+    yaw = Math.PI / 2; // facing +X east through archway
+    walking = true;
+  } else if (next < 0.92) {
+    const t = smooth((next - 0.76) / 0.16);
+    motherX = PARENTS_START.motherX;
+    fatherX = PARENTS_START.fatherX;
+    z = lerp(3.26, PARENTS_START.z, t);
+    yaw = lerp(Math.PI / 2, 0, t); // turning south toward front door
+    walking = true;
+  } else {
+    const t = smooth((next - 0.92) / 0.08);
+    motherX = PARENTS_START.motherX;
+    fatherX = PARENTS_START.fatherX;
+    z = PARENTS_START.z;
+    yaw = lerp(0, Math.PI, t); // face north toward player
+    walking = false;
+  }
+
+  return {
+    progress: next,
+    motherX,
+    fatherX,
+    z,
+    yaw,
+    walking,
+    done: next >= 1,
+  };
+}
+
+/**
+ * Pure timeline helper for the post-leave house collision glitch event.
+ * Waits 5s after parents disappear, holds liminal house glitch + player lock for 10s,
+ * emits a single safe 1 Hz frame glitch pulse per elapsed second, then completes.
+ */
+export function getGlitchState(afterLeaveElapsed) {
+  const t = Math.max(0, afterLeaveElapsed);
+  if (t < GLITCH_DELAY_SEC) {
+    return {
+      phase: 'waiting',
+      glitchElapsed: 0,
+      tickIndex: -1,
+      tickPulse: 0,
+      shakeStrength: 0,
+      collideIntensity: 0,
+    };
+  }
+  const g = t - GLITCH_DELAY_SEC;
+  if (g >= GLITCH_DURATION_SEC) {
+    return {
+      phase: 'done',
+      glitchElapsed: GLITCH_DURATION_SEC,
+      tickIndex: GLITCH_DURATION_SEC - 1,
+      tickPulse: 0,
+      shakeStrength: 0,
+      collideIntensity: 0,
+    };
+  }
+  const tickIndex = Math.floor(g);
+  const frac = g - tickIndex;
+  // Safe 1 Hz pulse fading smoothly over ~0.34s at the start of each second
+  const tickPulse = frac < 0.34 ? Math.pow(1 - frac / 0.34, 1.5) : 0;
+  // Strong initial world shake right when it hits, tapering with subtle bumps on each second
+  const initialShake = g < 1.8 ? Math.pow(1 - g / 1.8, 1.4) : 0;
+  const shakeStrength = Math.min(1, Math.max(initialShake, tickPulse * 0.36));
+  // Rapid inward collision ramp, held liminal overlapping state across the full 10s
+  const collideIntensity = g < 0.65 ? g / 0.65 : 1.0;
+
+  return {
+    phase: 'glitching',
+    glitchElapsed: g,
+    tickIndex,
+    tickPulse,
+    shakeStrength,
+    collideIntensity,
+  };
+}
 
 /**
  * Pure walk-out path for Mother & Father leaving through the front door.

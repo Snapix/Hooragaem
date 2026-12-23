@@ -367,6 +367,34 @@ button:focus-visible {
   transform: translateY(-1px);
 }
 
+.btn-skip-top {
+  height: 40px;
+  padding: 0 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'Oswald', sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink);
+  background: var(--cream-soft);
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  box-shadow: 0 3px 0 rgba(42, 60, 45, 0.25);
+}
+
+.btn-skip-top:hover {
+  background: #fffdf6;
+  transform: translateY(-1px);
+}
+
+.btn-skip-top:active {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 rgba(42, 60, 45, 0.25);
+}
+
 #crosshair {
   position: fixed;
   left: 50%;
@@ -631,7 +659,7 @@ button:focus-visible {
   position: fixed;
   z-index: 12;
   left: 50%;
-  bottom: 92px;
+  bottom: 104px;
   transform: translateX(-50%) translateY(10px);
   padding: 10px 18px;
   font-family: 'Oswald', sans-serif;
@@ -651,6 +679,88 @@ button:focus-visible {
 #toast.show {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
+}
+
+/* ---------- Safe 1 Hz Liminal Screen Glitch Overlay ---------- */
+#game.glitch-frame {
+  transform: translate(var(--gx, 0px), var(--gy, 0px)) skewX(var(--gskew, 0deg));
+  filter: saturate(calc(1 - var(--gdesat, 0))) contrast(calc(1 + var(--gcontrast, 0))) hue-rotate(var(--ghue, 0deg));
+  transition: transform 0.08s ease-out, filter 0.14s ease-out;
+}
+
+.glitch-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  pointer-events: none;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  box-shadow:
+    inset 0 0 110px rgba(24, 34, 30, 0.58),
+    inset 6px 0 28px rgba(178, 72, 68, 0.16),
+    inset -6px 0 28px rgba(68, 152, 168, 0.16);
+}
+
+.glitch-overlay.active {
+  opacity: 1;
+}
+
+.glitch-scanlines {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(18, 24, 22, 0.08) 0px,
+    rgba(18, 24, 22, 0.08) 2px,
+    transparent 2px,
+    transparent 6px
+  );
+  opacity: 0.72;
+}
+
+.glitch-band {
+  position: absolute;
+  left: -4%;
+  width: 108%;
+  opacity: 0;
+  transform: translateX(0);
+  transition: opacity 0.16s ease-out, transform 0.1s ease-out;
+}
+
+.glitch-band-a {
+  top: 18%;
+  height: 7%;
+  background: linear-gradient(90deg, rgba(168, 66, 62, 0.2), rgba(212, 220, 214, 0.24), rgba(56, 134, 148, 0.18));
+  border-top: 1.5px solid rgba(235, 242, 238, 0.42);
+}
+
+.glitch-band-b {
+  top: 52%;
+  height: 4.5%;
+  background: linear-gradient(90deg, rgba(56, 134, 148, 0.2), rgba(22, 30, 28, 0.3), rgba(168, 66, 62, 0.2));
+  border-bottom: 1.5px solid rgba(224, 232, 228, 0.36);
+}
+
+.glitch-band-c {
+  top: 76%;
+  height: 6%;
+  background: linear-gradient(90deg, rgba(212, 220, 214, 0.18), rgba(168, 66, 62, 0.22), rgba(56, 134, 148, 0.16));
+}
+
+.glitch-overlay.pulse .glitch-band-a {
+  opacity: 0.9;
+  transform: translateX(var(--band-a-x, 18px));
+}
+
+.glitch-overlay.pulse .glitch-band-b {
+  opacity: 0.85;
+  transform: translateX(var(--band-b-x, -24px));
+}
+
+.glitch-overlay.pulse .glitch-band-c {
+  opacity: 0.78;
+  transform: translateX(var(--band-c-x, 14px));
 }
 
 /* ---------- Responsive Mobile ---------- */
@@ -732,6 +842,12 @@ button:focus-visible {
     height: 36px;
   }
 
+  .btn-skip-top {
+    height: 36px;
+    padding: 0 10px;
+    font-size: 11px;
+  }
+
   .hud-bottom {
     bottom: 12px;
     left: 12px;
@@ -746,4 +862,198 @@ button:focus-visible {
   .hud-keys {
     display: none;
   }
+
+  .hotbar {
+    bottom: 12px;
+    gap: 6px;
+    padding: 5px;
+  }
+
+  .hotbar-slot {
+    width: 54px;
+    height: 54px;
+  }
+
+  .btn-inv {
+    height: 54px;
+    padding: 0 11px;
+    font-size: 12px;
+  }
+}
+
+/* ---------- Bottom Hotbar (3 Items + INV Button) ---------- */
+.hotbar {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  background: rgba(240, 235, 224, 0.88);
+  border: 2px solid var(--ink);
+  border-radius: 9px;
+  box-shadow: 0 4px 0 rgba(42, 60, 45, 0.28);
+  pointer-events: auto;
+  z-index: 8;
+}
+
+.hotbar-slot {
+  position: relative;
+  width: 62px;
+  height: 62px;
+  padding: 5px 4px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  background: #f8f4ea;
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  color: var(--ink);
+  box-shadow: 0 2px 0 rgba(42, 60, 45, 0.2);
+}
+
+.hotbar-slot:hover {
+  background: #fffdf6;
+  transform: translateY(-1px);
+}
+
+.hotbar-slot.active {
+  background: #efe0b4;
+  border-color: var(--ink);
+  box-shadow: 0 0 0 2px var(--terracotta), 0 3px 0 rgba(42, 60, 45, 0.26);
+}
+
+.hotbar-slot.empty {
+  opacity: 0.56;
+  background: #e8e2d4;
+}
+
+.hotbar-slot.empty .slot-icon {
+  opacity: 0.3;
+  filter: grayscale(1);
+}
+
+.slot-num {
+  position: absolute;
+  top: 2px;
+  left: 5px;
+  font-family: 'DM Mono', monospace;
+  font-size: 9px;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.slot-icon {
+  display: block;
+}
+
+.slot-label {
+  font-family: 'Oswald', sans-serif;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  line-height: 1;
+}
+
+.btn-inv {
+  height: 62px;
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'Oswald', sans-serif;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  color: #fffdf6;
+  background: var(--ink);
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  box-shadow: 0 2px 0 rgba(42, 60, 45, 0.3);
+}
+
+.btn-inv:hover {
+  background: #3d4d41;
+  transform: translateY(-1px);
+}
+
+/* ---------- Inventory Modal ---------- */
+.inv-card {
+  max-width: 420px;
+}
+
+.inv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 20px;
+  text-align: left;
+}
+
+.inv-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  background: #fffdf6;
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+}
+
+.inv-row.missing {
+  opacity: 0.55;
+  background: #ece7da;
+}
+
+.inv-row-name {
+  font-family: 'Oswald', sans-serif;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.inv-row-desc {
+  font-size: 11px;
+  color: var(--ink-muted);
+  margin-top: 2px;
+}
+
+.inv-row-key {
+  font-family: 'DM Mono', monospace;
+  font-size: 10px;
+  font-weight: 500;
+  padding: 2px 6px;
+  background: var(--cream);
+  border: 1.5px solid var(--ink);
+  border-radius: 4px;
+  color: var(--ink);
+  flex-shrink: 0;
+}
+
+/* ---------- Sleep Blur & Scene Blackout Overlay ---------- */
+#game.sleep-blur {
+  filter: blur(var(--sleep-blur, 0px)) brightness(var(--sleep-bright, 1));
+  transition: filter 0.16s linear;
+}
+
+.sleep-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 11;
+  background: #050608;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.48s ease;
+}
+
+.sleep-overlay.active {
+  opacity: 1;
 }

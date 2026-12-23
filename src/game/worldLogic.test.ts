@@ -14,7 +14,20 @@ import {
   updateSeenRooms,
   PARENT_DIALOGUE,
   PARENTS_START,
+  PARENTS_SOFA,
+  POST_GLITCH_DIALOGUE,
+  KNOCK_WAKE_DIALOGUE,
+  DOOR_CHECK_DIALOGUE,
+  HOTEL_DIALOGUE,
+  getStoryObjective,
+  GLITCH_DELAY_SEC,
+  GLITCH_DURATION_SEC,
+  stepParentsToDoor,
   stepParentsWalk,
+  getGlitchState,
+  getActiveTask,
+  isInsideHouse,
+  shouldCullByDistance,
   getZoneName,
   formatClock,
 } from './worldLogic';
@@ -140,4 +153,107 @@ test('parents dialogue matches exact 7-line sequence and walk path exits front d
   const end = stepParentsWalk(0.95, 1.0);
   assert.equal(end.done, true);
   assert.ok(end.z > 21.5, `expected past front gate, got ${end.z}`);
+});
+
+test('parents start seated in living room and walk cleanly through archway to front door', () => {
+  assert.equal(getZoneName(PARENTS_SOFA.motherX, PARENTS_SOFA.z), 'Living Room');
+  assert.equal(getZoneName(PARENTS_SOFA.fatherX, PARENTS_SOFA.z), 'Living Room');
+
+  const s0 = stepParentsToDoor(0, 0);
+  approx(s0.z, PARENTS_SOFA.z);
+  const archCross = stepParentsToDoor(0.5, 0);
+  assert.ok(archCross.z > 2.95 && archCross.z < 3.6, `expected clear arch lane, got ${archCross.z}`);
+  const end = stepParentsToDoor(0.98, 1.0);
+  assert.equal(end.done, true);
+  approx(end.motherX, PARENTS_START.motherX);
+  approx(end.fatherX, PARENTS_START.fatherX);
+  approx(end.z, PARENTS_START.z);
+  approx(end.yaw, Math.PI);
+});
+
+test('post-leave glitch waits 5s, holds colliding state for 10s with 1Hz ticks, then finishes with verbatim monologue', () => {
+  assert.equal(GLITCH_DELAY_SEC, 5.0);
+  assert.equal(GLITCH_DURATION_SEC, 10.0);
+
+  const waiting = getGlitchState(4.9);
+  assert.equal(waiting.phase, 'waiting');
+  assert.equal(waiting.collideIntensity, 0);
+
+  const hit = getGlitchState(5.05);
+  assert.equal(hit.phase, 'glitching');
+  assert.equal(hit.tickIndex, 0);
+  assert.ok(hit.shakeStrength > 0.85, 'expected strong initial world shake');
+  assert.ok(hit.tickPulse > 0.5, 'expected frame glitch pulse on second 1');
+
+  const mid = getGlitchState(10.5);
+  assert.equal(mid.phase, 'glitching');
+  assert.equal(mid.tickIndex, 5);
+  assert.equal(mid.collideIntensity, 1.0);
+  assert.equal(mid.tickPulse, 0, 'pulse rests between integer seconds');
+
+  const tick8 = getGlitchState(12.05);
+  assert.equal(tick8.tickIndex, 7);
+  assert.ok(tick8.tickPulse > 0.5, 'expected pulse on each passing second');
+
+  const done = getGlitchState(15.05);
+  assert.equal(done.phase, 'done');
+  assert.equal(done.collideIntensity, 0);
+  assert.equal(done.shakeStrength, 0);
+
+  assert.equal(POST_GLITCH_DIALOGUE.length, 6);
+  assert.equal(POST_GLITCH_DIALOGUE[0].text, 'wtf was that??!!!');
+  assert.equal(POST_GLITCH_DIALOGUE[1].text, 'i saw my whole house colliding !');
+  assert.equal(POST_GLITCH_DIALOGUE[2].text, 'was that a seizure dream?');
+  assert.equal(POST_GLITCH_DIALOGUE[3].text, 'i do have seizure sometimes it may ocur');
+  assert.equal(
+    POST_GLITCH_DIALOGUE[4].text,
+    'OR AM I IN A GAME ACTING AS A MAIN CHARATER AND A USER IS CONTROLLING ME TO FACE WEIRD HORROR CHALLENGES?'
+  );
+  assert.equal(POST_GLITCH_DIALOGUE[5].text, 'nah im overthinking imma go eat the heated food');
+});
+
+test('getActiveTask hides finished tasks and reveals the next one until all are complete', () => {
+  const done = new Set<string>();
+  assert.equal(getActiveTask(done)?.id, 'rooms');
+  done.add('rooms');
+  assert.equal(getActiveTask(done)?.id, 'microwave');
+  done.add('microwave');
+  assert.equal(getActiveTask(done)?.id, 'generator');
+  done.add('generator');
+  assert.equal(getActiveTask(done)?.id, 'ac');
+  done.add('ac');
+  assert.equal(getActiveTask(done), null);
+});
+
+test('camera culling helpers detect house interior bounds and sphere-distance cutoff', () => {
+  assert.equal(isInsideHouse(0, 2.5), true);
+  assert.equal(isInsideHouse(9.0, 2.2), false);
+  assert.equal(shouldCullByDistance(0, 0, 20, 0, 2, 30), false);
+  assert.equal(shouldCullByDistance(0, 0, 45, 0, 2, 30), true);
+});
+
+test('post-glitch story objectives and hotel cutscene lines match verbatim brief', () => {
+  assert.equal(getStoryObjective('take_food')?.label, 'Take out food from oven');
+  assert.equal(getStoryObjective('tv_sit', { tvOn: false })?.label, 'Turn on TV & sit with food');
+  assert.equal(getStoryObjective('tv_sit', { tvOn: true })?.label, 'Sit on sofa with food');
+  assert.equal(getStoryObjective('check_door')?.label, 'Check front door');
+  assert.equal(getStoryObjective('ending'), null);
+
+  assert.equal(KNOCK_WAKE_DIALOGUE[0].text, 'whod be at the door ? i live in a hill crator (sigh)');
+  assert.equal(DOOR_CHECK_DIALOGUE[0].text, 'heyo who is there ? dont play with me gang .....');
+  assert.equal(DOOR_CHECK_DIALOGUE[1].text, 'ok its time to have dinner and sleep');
+
+  assert.equal(HOTEL_DIALOGUE.length, 9);
+  assert.equal(HOTEL_DIALOGUE[0].text, 'we finally left that place huh?');
+  assert.equal(HOTEL_DIALOGUE[4].twitch, true);
+  assert.equal(HOTEL_DIALOGUE[4].text, 'dont ! say that WORD ! , BUT YEA');
+  assert.equal(HOTEL_DIALOGUE[6].text, 'we abandand him');
+  assert.equal(
+    HOTEL_DIALOGUE[7].text,
+    'the guy told us the EnTitY need a scarifice and a snack to stisfys its needs'
+  );
+  assert.equal(
+    HOTEL_DIALOGUE[8].text,
+    'we still have Our doughter in uk ,so we still haave a happy family'
+  );
 });
