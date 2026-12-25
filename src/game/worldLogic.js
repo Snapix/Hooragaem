@@ -67,7 +67,31 @@ export const INTERACT_TARGETS = {
   ac: { x: -4.2, z: 0.28, interactRange: 3.4, label: 'AC unit' },
   tv: { x: -4.2, z: 0.65, interactRange: 3.2, label: 'TV' },
   sofa: { x: -4.2, z: 4.15, interactRange: 3.0, label: 'Sofa' },
+  bed: { x: -5.45, z: -2.5, interactRange: 2.9, label: 'Bed' },
 };
+
+export const BASEMENT = {
+  doorId: 'basement',
+  doorX: 1.5,
+  doorZMin: -1.5,
+  doorZMax: -0.1,
+  stairStartX: 1.55,
+  stairEndX: 4.35,
+  floorY: -2.55,
+  triggerStepX: 1.8,
+  minX: 1.55,
+  maxX: 6.85,
+  minZ: -4.8,
+  maxZ: 4.8,
+};
+
+export const LIGHT_SWITCHES = [
+  { id: 'hallway', label: 'Hallway light', x: 1.34, y: HOUSE.floorY + 1.32, z: 4.15, dir: -1 },
+  { id: 'living', label: 'Living Room light', x: -1.66, y: HOUSE.floorY + 1.32, z: 1.15, dir: -1 },
+  { id: 'kitchen', label: 'Kitchen light', x: 1.66, y: HOUSE.floorY + 1.32, z: 1.15, dir: 1 },
+  { id: 'bedroom', label: 'Bedroom light', x: -1.66, y: HOUSE.floorY + 1.32, z: -1.42, dir: -1 },
+  { id: 'bathroom', label: 'Bathroom light', x: 1.66, y: HOUSE.floorY + 1.32, z: -3.38, dir: 1 },
+];
 
 export const HOTEL_ORIGIN = { x: 0, y: 0, z: -85 };
 
@@ -107,8 +131,35 @@ export function groundHeightAt(x, z) {
   return mound + Math.pow(ridge * 0.14, 1.45) * 1.65 + Math.max(-0.4, wave) * Math.min(1, outsideDist / 10);
 }
 
-/** Floor elevation for the player feet (lawn, porch, house interior, bridge, windmill mound). */
-export function walkableFloorY(x, z) {
+/** True when (x, z) sits inside the enclosed basement stairwell opening. */
+export function isInBasementStairwell(x, z) {
+  return (
+    x >= BASEMENT.stairStartX - 0.05 &&
+    x <= BASEMENT.stairEndX &&
+    z >= BASEMENT.doorZMin - 0.04 &&
+    z <= BASEMENT.doorZMax + 0.04
+  );
+}
+
+/** True when the player has stepped down onto the basement stairs past the doorway threshold. */
+export function isSteppedIntoBasement(x, z) {
+  return (
+    x >= BASEMENT.triggerStepX &&
+    x <= BASEMENT.maxX &&
+    z >= BASEMENT.doorZMin - 0.15 &&
+    z <= BASEMENT.doorZMax + 0.15
+  );
+}
+
+/** Floor elevation for the player feet (lawn, porch, house interior, basement stairwell, bridge, windmill mound). */
+export function walkableFloorY(x, z, currentFeetY = HOUSE.floorY) {
+  if (isInBasementStairwell(x, z)) {
+    const t = Math.max(0, Math.min(1, (x - BASEMENT.stairStartX) / (BASEMENT.stairEndX - BASEMENT.stairStartX)));
+    return HOUSE.floorY + (BASEMENT.floorY - HOUSE.floorY) * t;
+  }
+  if (currentFeetY < -0.55 && x >= BASEMENT.minX && x <= BASEMENT.maxX && z >= BASEMENT.minZ && z <= BASEMENT.maxZ) {
+    return BASEMENT.floorY;
+  }
   const onPorch = x >= -3.1 && x <= 3.1 && z >= 5.0 && z <= 7.4;
   const onBackDeck = x >= -3.1 && x <= 3.1 && z >= -7.4 && z <= -5.0;
   const inHouse = x >= HOUSE.minX && x <= HOUSE.maxX && z >= HOUSE.minZ && z <= HOUSE.maxZ;
@@ -194,6 +245,18 @@ export const INITIAL_DOORS = [
     collider: { minX: 1.35, maxX: 1.65, minZ: -3.1, maxZ: -1.7 },
     color: 0xc28a58,
   },
+  {
+    id: 'basement',
+    label: 'Basement door',
+    hingeX: 1.5,
+    hingeZ: -1.5,
+    width: 1.4,
+    orientation: 'z', // rotation.y = -PI/2 maps local +X -> world +Z (spans -1.5 .. -0.1)
+    baseAngle: -Math.PI / 2,
+    openAngle: Math.PI * 0.47, // swings inward onto basement stairs (+X) clear of north wall
+    collider: { minX: 1.35, maxX: 1.65, minZ: -1.5, maxZ: -0.1 },
+    color: 0x523c29,
+  },
 ];
 
 // All static solid wall & major furniture colliders matching the 3D builder exactly.
@@ -215,10 +278,15 @@ export const STATIC_COLLIDERS = [
   { minX: -1.64, maxX: -1.36, minZ: -1.7, maxZ: 1.4, tag: 'wall' },
   { minX: -1.64, maxX: -1.36, minZ: 3.6, maxZ: 4.95, tag: 'wall' },
 
-  // East hallway wall (x = 1.5): solid [-5..-3.1], door [-3.1..-1.7], solid [-1.7..1.4], open arch [1.4..3.6], solid [3.6..5]
+  // East hallway wall (x = 1.5): solid [-5..-3.1], bathroom door [-3.1..-1.7], solid [-1.7..-1.5], basement door [-1.5..-0.1], solid [-0.1..1.4], open arch [1.4..3.6], solid [3.6..5]
   { minX: 1.36, maxX: 1.64, minZ: -4.95, maxZ: -3.1, tag: 'wall' },
-  { minX: 1.36, maxX: 1.64, minZ: -1.7, maxZ: 1.4, tag: 'wall' },
+  { minX: 1.36, maxX: 1.64, minZ: -1.7, maxZ: -1.5, tag: 'wall' },
+  { minX: 1.36, maxX: 1.64, minZ: -0.1, maxZ: 1.4, tag: 'wall' },
   { minX: 1.36, maxX: 1.64, minZ: 3.6, maxZ: 4.95, tag: 'wall' },
+
+  // Enclosed basement stairwell walls in SW Bathroom corner (keep Bathroom solid & stairs walled)
+  { minX: 1.5, maxX: 4.42, minZ: -1.66, maxZ: -1.52, tag: 'wall' },
+  { minX: 4.28, maxX: 4.48, minZ: -1.62, maxZ: 0.05, tag: 'wall' },
 
   // Cross walls dividing front/back rooms (z = 0)
   { minX: -6.95, maxX: -1.5, minZ: -0.14, maxZ: 0.14, tag: 'wall' },
@@ -242,6 +310,7 @@ export const STATIC_COLLIDERS = [
   // Bedroom
   rect(-5.45, -2.5, 2.35, 1.9, 'bed'),
   rect(-6.3, -4.35, 0.75, 0.75, 'nightstand'),
+  rect(-6.15, -0.82, 0.92, 0.92, 'armchair'),
   rect(-2.35, -4.45, 1.45, 0.7, 'wardrobe'),
   // Bathroom
   rect(5.75, -4.15, 1.95, 1.05, 'tub'),
@@ -258,7 +327,8 @@ export const STATIC_COLLIDERS = [
 ];
 
 /** Returns the human-readable zone name for the HUD badge. */
-export function getZoneName(x, z) {
+export function getZoneName(x, z, feetY = HOUSE.floorY) {
+  if (feetY < -0.55 || isInBasementStairwell(x, z)) return 'Basement';
   if (x >= -6.9 && x <= -1.5 && z >= 0 && z <= 4.9) return 'Living Room';
   if (x >= 1.5 && x <= 6.9 && z >= 0 && z <= 4.9) return 'Kitchen';
   if (x >= -6.9 && x <= -1.5 && z >= -4.9 && z < 0) return 'Bedroom';
@@ -414,16 +484,16 @@ export const PARENTS_SOFA = {
 };
 
 export const PARENT_DIALOGUE = [
-  { speaker: 'Mother', role: 'mother', text: 'alright boi were going on a real buissness trip this time fr' },
-  { speaker: 'Father', role: 'father', text: 'there is snacks and food on fridge and make sure the house is tidy' },
-  { speaker: 'Father', role: 'father', text: 'or else ima whop your--!' },
-  { speaker: 'Mother', role: 'mother', text: 'ah ah ! just make sure your doing fine kay?' },
-  { speaker: 'You', role: 'you', text: 'yea sure whatever buh bye ! make sure to come late kay?' },
-  { speaker: 'Mother & Father', role: 'both', text: 'sureeeee' },
+  { speaker: 'Mom', role: 'mother', text: "Alright, we're leaving for a real business trip this time." },
+  { speaker: 'Dad', role: 'father', text: 'There are snacks and food in the fridge. Keep the house tidy...' },
+  { speaker: 'Dad', role: 'father', text: '...or else I swear I will lose it.' },
+  { speaker: 'Mom', role: 'mother', text: 'Ah, ah — stop it. Just make sure you stay safe, okay?' },
+  { speaker: 'You', role: 'you', text: "Yeah, sure, whatever. Bye! Don't rush back." },
+  { speaker: 'Mom & Dad', role: 'both', text: 'Sure...' },
   {
     speaker: 'You',
     role: 'you',
-    text: 'huh thats weird, all they do is vibe code apps in house and now buissness trip somthing fishy... well idc',
+    text: "That's weird. All they ever do is sit inside working on apps, and now a sudden business trip? Something feels off... whatever, I don't care.",
   },
 ];
 
@@ -431,51 +501,128 @@ export const GLITCH_DELAY_SEC = 5.0;
 export const GLITCH_DURATION_SEC = 10.0;
 
 export const POST_GLITCH_DIALOGUE = [
-  { speaker: 'You', role: 'you', text: 'wtf was that??!!!' },
-  { speaker: 'You', role: 'you', text: 'i saw my whole house colliding !' },
-  { speaker: 'You', role: 'you', text: 'was that a seizure dream?' },
-  { speaker: 'You', role: 'you', text: 'i do have seizure sometimes it may ocur' },
+  { speaker: 'You', role: 'you', text: 'What the hell was that?!' },
+  { speaker: 'You', role: 'you', text: 'I just saw my entire house collapse into itself.' },
+  { speaker: 'You', role: 'you', text: 'Was that a seizure? A dream?' },
+  { speaker: 'You', role: 'you', text: 'I do get seizures sometimes... maybe it was just in my head.' },
   {
     speaker: 'You',
     role: 'you',
-    text: 'OR AM I IN A GAME ACTING AS A MAIN CHARATER AND A USER IS CONTROLLING ME TO FACE WEIRD HORROR CHALLENGES?',
+    text: 'Or am I trapped inside a game, with someone watching me walk into all of this?',
   },
-  { speaker: 'You', role: 'you', text: 'nah im overthinking imma go eat the heated food' },
+  { speaker: 'You', role: 'you', text: "No. I'm overthinking it. I'll just go eat my food." },
 ];
 
 export const KNOCK_WAKE_DIALOGUE = [
-  { speaker: 'You', role: 'you', text: 'whod be at the door ? i live in a hill crator (sigh)' },
+  { speaker: '???', role: 'unknown', text: '*Knock... knock.*' },
+  { speaker: 'You', role: 'you', text: 'Who would be at the door? I live inside a hill crater...' },
 ];
 
 export const DOOR_CHECK_DIALOGUE = [
-  { speaker: 'You', role: 'you', text: 'heyo who is there ? dont play with me gang .....' },
-  { speaker: 'You', role: 'you', text: 'ok its time to have dinner and sleep' },
+  { speaker: 'You', role: 'you', text: "Hey — who's out there? Stop messing with me..." },
+  { speaker: 'You', role: 'you', text: "Okay. That's it. Time to eat dinner and go to sleep." },
 ];
 
 export const HOTEL_DIALOGUE = [
-  { speaker: 'Mother', role: 'mother', shot: 'wide', text: 'we finally left that place huh?' },
-  { speaker: 'Father', role: 'father', shot: 'father_walk', text: 'yea we have' },
-  { speaker: 'Father', role: 'father', shot: 'father_closeup', text: 'we finally left that place' },
-  { speaker: 'Mother', role: 'mother', shot: 'mother_angle', text: 'the guy said that place is conqured by a entity ?' },
-  { speaker: 'Father', role: 'father', shot: 'father_twitch', twitch: true, text: 'dont ! say that WORD ! , BUT YEA' },
-  { speaker: 'Mother', role: 'mother', shot: 'mother_two', text: 'we left our son in there and to be straight' },
-  { speaker: 'Mother', role: 'mother', shot: 'mother_tight', text: 'we abandand him' },
+  { speaker: 'Mom', role: 'mother', shot: 'wide', text: 'We finally left that place, huh?' },
+  { speaker: 'Dad', role: 'father', shot: 'father_walk', text: 'Yeah. We did.' },
+  { speaker: 'Dad', role: 'father', shot: 'father_closeup', text: 'We finally got out of there.' },
+  { speaker: 'Mom', role: 'mother', shot: 'mother_angle', text: 'The man said that house is owned by an entity.' },
+  { speaker: 'Dad', role: 'father', shot: 'father_twitch', twitch: true, text: "Don't say that word! ...But yes." },
+  { speaker: 'Mom', role: 'mother', shot: 'mother_two', text: 'We left our son in there. Be honest with yourself...' },
+  { speaker: 'Mom', role: 'mother', shot: 'mother_tight', text: 'We abandoned him.' },
   {
-    speaker: 'Father',
+    speaker: 'Dad',
     role: 'father',
     shot: 'father_closeup_dark',
-    text: 'the guy told us the EnTitY need a scarifice and a snack to stisfys its needs',
+    text: 'He told us the entity needs a sacrifice — something to satisfy it.',
   },
   {
-    speaker: 'Mother',
+    speaker: 'Mom',
     role: 'mother',
     shot: 'two_shot_pull',
-    text: 'we still have Our doughter in uk ,so we still haave a happy family',
+    text: 'We still have our daughter in the UK. We can still have a happy family.',
   },
 ];
 
+export const CHAPTER_2_TITLE = 'Chapter 2 : The Basement';
+
+export const CH2_KNOCK_DIALOGUE = [
+  { speaker: '???', role: 'unknown', text: '*THUD. THUD.*' },
+  { speaker: 'You', role: 'you', text: 'Those two knocks were heavy... and they did NOT come from the front door.' },
+];
+
+export const BASEMENT_OPEN_DIALOGUE = [
+  { speaker: 'You', role: 'you', text: 'What? I thought I closed it...' },
+  {
+    speaker: 'You',
+    role: 'you',
+    text: 'In movies and games, the basement is always where the worst things happen...',
+  },
+  { speaker: 'You', role: 'you', text: "But this is real life. Horror like that isn't real." },
+];
+
+export const CHAPTERS = [
+  {
+    id: 'ch1',
+    num: 'Chapter 1',
+    title: 'The Quiet Cottage',
+    checkpointId: 'start',
+    desc: 'Your parents leave on a sudden trip, and the house stops behaving normally.',
+  },
+  {
+    id: 'ch2',
+    num: 'Chapter 2',
+    title: 'The Basement',
+    checkpointId: 'chapter2',
+    desc: 'Two heavy knocks echo from beneath the floorboards after midnight.',
+  },
+];
+
+export const CHECKPOINTS = [
+  { id: 'start', chapter: 'Ch.1', label: 'Intro & Tasks', stageParam: 'start' },
+  { id: 'task_microwave', chapter: 'Ch.1', label: 'After Rooms → Microwave', stageParam: 'cp_microwave' },
+  { id: 'task_generator', chapter: 'Ch.1', label: 'After Food → Generator', stageParam: 'cp_generator' },
+  { id: 'task_ac', chapter: 'Ch.1', label: 'After Generator → AC', stageParam: 'cp_ac' },
+  { id: 'door', chapter: 'Ch.1', label: 'Parents at Front Door', stageParam: 'door' },
+  { id: 'glitch', chapter: 'Ch.1', label: 'House Glitch Event', stageParam: 'glitch' },
+  { id: 'monologue', chapter: 'Ch.1', label: 'Post-Glitch Monologue', stageParam: 'monologue' },
+  { id: 'hotbar', chapter: 'Ch.1', label: 'Take Food from Oven', stageParam: 'hotbar' },
+  { id: 'tv_sit', chapter: 'Ch.1', label: 'Turn On TV & Sit', stageParam: 'tv_sit' },
+  { id: 'evening', chapter: 'Ch.1', label: 'Evening Knock / Front Door', stageParam: 'evening' },
+  { id: 'hotel', chapter: 'Ch.1', label: 'Hotel Cutscene', stageParam: 'hotel' },
+  { id: 'midnight', chapter: 'Ch.1', label: 'Midnight Lights & Sleep', stageParam: 'midnight' },
+  { id: 'chapter2', chapter: 'Ch.2', label: 'Chapter 2 Title & Knocks', stageParam: 'chapter2' },
+  { id: 'ch2_lights', chapter: 'Ch.2', label: 'Turn On House Lights', stageParam: 'ch2_lights' },
+  { id: 'basement_open', chapter: 'Ch.2', label: 'Basement Door Open', stageParam: 'basement_open' },
+];
+
+/** Returns how many house lights are currently turned OFF. */
+export function countHouseLightsOff(houseLights) {
+  let off = 0;
+  for (const sw of LIGHT_SWITCHES) {
+    if (!houseLights[sw.id]) off++;
+  }
+  return off;
+}
+
+/** True when all house light switches are switched OFF. */
+export function areAllHouseLightsOff(houseLights) {
+  return countHouseLightsOff(houseLights) === LIGHT_SWITCHES.length;
+}
+
+/** True when enough house lights are turned ON during Chapter 2 (hallway light or at least 2 room lights). */
+export function hasEnoughCh2LightsOn(houseLights) {
+  if (houseLights.hallway) return true;
+  let on = 0;
+  for (const sw of LIGHT_SWITCHES) {
+    if (houseLights[sw.id]) on++;
+  }
+  return on >= 2;
+}
+
 /** Returns the current post-glitch story objective label (or null when inactive/finished). */
-export function getStoryObjective(storyStage, { tvOn = false } = {}) {
+export function getStoryObjective(storyStage, { tvOn = false, houseLights = {} } = {}) {
   if (storyStage === 'take_food') return { progress: '1/3', label: 'Take out food from oven' };
   if (storyStage === 'tv_sit') {
     return {
@@ -484,6 +631,25 @@ export function getStoryObjective(storyStage, { tvOn = false } = {}) {
     };
   }
   if (storyStage === 'check_door') return { progress: '3/3', label: 'Check front door' };
+  if (storyStage === 'midnight_sleep') {
+    const offCount = countHouseLightsOff(houseLights);
+    const total = LIGHT_SWITCHES.length;
+    return {
+      progress: offCount === total ? 'Bed' : `${offCount}/${total}`,
+      label: 'Go to sleep',
+      meta: offCount === total ? 'Bedroom bed' : `Lights off ${offCount}/${total}`,
+    };
+  }
+  if (storyStage === 'ch2_lights') {
+    const ready = hasEnoughCh2LightsOn(houseLights);
+    return {
+      progress: ready ? 'Look' : 'Lights',
+      label: ready ? 'Look around hallway' : 'Turn on house lights',
+    };
+  }
+  if (storyStage === 'enter_basement') {
+    return { progress: 'Ch.2', label: 'Enter the basement' };
+  }
   return null;
 }
 

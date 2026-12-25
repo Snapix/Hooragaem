@@ -135,4 +135,27 @@ export class SoundEngine {
   playTvToggle(on) {
     this._tone({ freq: on ? 320 : 260, endFreq: on ? 540 : 120, dur: 0.1, type: 'triangle', gain: 0.055 });
   }
+
+  playLightSwitch(on = true) {
+    this._tone({
+      freq: on ? 540 : 390,
+      endFreq: on ? 720 : 240,
+      dur: 0.045,
+      type: 'square',
+      gain: 0.03,
+    });
+  }
+
+  playHeavyBasementKnock() {
+    // Two deep hollow sub-bass thuds coming from inside the house (distinct from front door knocks)
+    for (const d of [0, 0.36]) {
+      this._tone({ freq: 72, endFreq: 34, dur: 0.24, type: 'triangle', gain: 0.28, delay: d });
+      this._tone({ freq: 112, endFreq: 48, dur: 0.14, type: 'sine', gain: 0.16, delay: d });
+    }
+  }
+
+  playBlackoutSting() {
+    this._tone({ freq: 96, endFreq: 36, dur: 0.72, type: 'sawtooth', gain: 0.075 });
+    this._tone({ freq: 64, endFreq: 30, dur: 0.85, type: 'triangle', gain: 0.14 });
+  }
 }

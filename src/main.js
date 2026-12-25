@@ -8,6 +8,8 @@ import {
   HOUSE_ROOMS,
   TASK_LIST,
   INTERACT_TARGETS,
+  BASEMENT,
+  LIGHT_SWITCHES,
   POND,
   WORLD_BOUNDS,
   resolvePlayerMove,
@@ -23,8 +25,16 @@ import {
   KNOCK_WAKE_DIALOGUE,
   DOOR_CHECK_DIALOGUE,
   HOTEL_DIALOGUE,
+  CHAPTER_2_TITLE,
+  CH2_KNOCK_DIALOGUE,
+  BASEMENT_OPEN_DIALOGUE,
+  CHAPTERS,
+  CHECKPOINTS,
   GLITCH_DELAY_SEC,
   GLITCH_DURATION_SEC,
+  areAllHouseLightsOff,
+  hasEnoughCh2LightsOn,
+  isSteppedIntoBasement,
   getStoryObjective,
   stepParentsToDoor,
   stepParentsWalk,
@@ -59,7 +69,19 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xa8c3d1);
 scene.fog = new THREE.FogExp2(0xc2d3dc, 0.012);
 
-const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.1, 98);
+function getCameraFov(w, h) {
+  const aspect = w / Math.max(1, h);
+  if (aspect < 0.75) return 82;
+  if (aspect < 1.0) return 75;
+  return 68;
+}
+
+const camera = new THREE.PerspectiveCamera(
+  getCameraFov(window.innerWidth, window.innerHeight),
+  window.innerWidth / window.innerHeight,
+  0.1,
+  98
+);
 camera.rotation.order = 'YXZ';
 
 const renderer = new THREE.WebGLRenderer({
@@ -75,11 +97,13 @@ renderer.shadowMap.enabled = !isSoftwareGl;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 mountEl.appendChild(renderer.domElement);
 
-// Soft studio environment reflections
-const pmrem = new THREE.PMREMGenerator(renderer);
-scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.22;
-pmrem.dispose();
+// Soft studio environment reflections (skip heavy PMREM cube-lookup on software CPU renderers)
+if (!isSoftwareGl) {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environmentIntensity = 0.22;
+  pmrem.dispose();
+}
 
 // Slightly subdued afternoon lighting rig (1 shadow caster)
 const hemi = new THREE.HemisphereLight(0xb6c9d4, 0x607556, 0.65);
@@ -103,22 +127,26 @@ const rimLight = new THREE.DirectionalLight(0xb8cbd6, 0.3);
 rimLight.position.set(24, 16, -22);
 scene.add(rimLight);
 
-// Soft warm interior lights
-const livingGlow = new THREE.PointLight(0xe8cfa8, 2.2, 12, 2);
-livingGlow.position.set(-4.2, HOUSE.floorY + 2.7, 2.5);
-scene.add(livingGlow);
-
-const kitchenGlow = new THREE.PointLight(0xede0c2, 2.2, 12, 2);
-kitchenGlow.position.set(4.2, HOUSE.floorY + 2.7, 2.5);
-scene.add(kitchenGlow);
-
-const backGlow = new THREE.PointLight(0xe6d1b0, 2.0, 13, 2);
-backGlow.position.set(0, HOUSE.floorY + 2.7, -2.5);
-scene.add(backGlow);
+// Per-room interior PointLights controlled by wall switches
+const ROOM_LIGHT_SPECS = {
+  hallway: { x: 0, z: 0.2, dayCol: 0xe8cfa8, eveCol: 0xffb870, midCol: 0xffc680, dayInt: 1.85, eveInt: 0.92, midInt: 1.95 },
+  living: { x: -4.2, z: 2.5, dayCol: 0xe8cfa8, eveCol: 0xffb870, midCol: 0xffbe76, dayInt: 2.1, eveInt: 0.95, midInt: 1.25 },
+  kitchen: { x: 4.2, z: 2.5, dayCol: 0xede0c2, eveCol: 0xffd296, midCol: 0xffcc8a, dayInt: 2.1, eveInt: 0.84, midInt: 1.25 },
+  bedroom: { x: -4.2, z: -2.5, dayCol: 0xe6d1b0, eveCol: 0xffb870, midCol: 0xffbe76, dayInt: 1.85, eveInt: 0.72, midInt: 1.15 },
+  bathroom: { x: 4.2, z: -2.9, dayCol: 0xe8e2d5, eveCol: 0xffcb8c, midCol: 0xffd296, dayInt: 1.75, eveInt: 0.7, midInt: 1.15 },
+};
+const roomLights = {};
+for (const [roomId, spec] of Object.entries(ROOM_LIGHT_SPECS)) {
+  const pt = new THREE.PointLight(spec.dayCol, spec.dayInt, 10.5, 2);
+  pt.position.set(spec.x, HOUSE.floorY + 2.75, spec.z);
+  scene.add(pt);
+  roomLights[roomId] = pt;
+}
 
 // Portable lantern / flashlight attached to camera
+// Keep SpotLight visible=true and toggle via intensity so no mid-frame shader recompile hitch happens
 const flashlight = new THREE.SpotLight(0xf0e3c5, 0, 18, Math.PI / 5, 0.55, 1.4);
-flashlight.visible = false;
+flashlight.visible = true;
 const flashTarget = new THREE.Object3D();
 flashTarget.position.set(0, 0, -1);
 camera.add(flashlight);
@@ -156,12 +184,26 @@ const elActiveTaskLabel = document.querySelector('#active-task-label');
 const elActiveTaskMeta = document.querySelector('#active-task-meta');
 const elDialogue = document.querySelector('#dialogue');
 const elDialogueSpeaker = document.querySelector('#dialogue-speaker');
-const elDialogueStep = document.querySelector('#dialogue-step');
 const elDialogueText = document.querySelector('#dialogue-text');
-const btnDialogueNext = document.querySelector('#dialogue-next');
+const elDialogueCursor = document.querySelector('#dialogue-cursor');
+const elDialogueNextHint = document.querySelector('#dialogue-next-hint');
 const elGlitchOverlay = document.querySelector('#glitch-overlay');
 const elSleepOverlay = document.querySelector('#sleep-overlay');
+const elChapterTitle = document.querySelector('#chapter-title');
+const elCh2EndCard = document.querySelector('#ch2-end-card');
+const btnEndChapters = document.querySelector('#btn-end-chapters');
+const btnEndMenu = document.querySelector('#btn-end-menu');
 const btnSkipTasks = document.querySelector('#btn-skip-tasks');
+const btnDevCp = document.querySelector('#btn-dev-cp');
+const btnContinue = document.querySelector('#btn-continue');
+const btnChapters = document.querySelector('#btn-chapters');
+const btnMenuRestart = document.querySelector('#btn-menu-restart');
+const elMenuSaveNote = document.querySelector('#menu-save-note');
+const elChaptersModal = document.querySelector('#chapters-modal');
+const elChapterList = document.querySelector('#chapter-list');
+const elCheckpointList = document.querySelector('#checkpoint-list');
+const btnChaptersClose = document.querySelector('#btn-chapters-close');
+const btnPauseChapters = document.querySelector('#pause-chapters-btn');
 const elHotbar = document.querySelector('#hotbar');
 const elSlot1 = document.querySelector('#slot-1');
 const elSlot2 = document.querySelector('#slot-2');
@@ -171,6 +213,25 @@ const elInvModal = document.querySelector('#inventory-modal');
 const elInvList = document.querySelector('#inv-list');
 const btnInvClose = document.querySelector('#btn-inv-close');
 const elCrosshair = document.querySelector('#crosshair');
+const elTitleHint = document.querySelector('#title-hint');
+const elTouchControls = document.querySelector('#touch-controls');
+const elTouchMovePad = document.querySelector('#touch-move-pad');
+const elTouchMoveKnob = document.querySelector('#touch-move-knob');
+const btnTouchUse = document.querySelector('#btn-touch-use');
+const elTouchUseLabel = document.querySelector('#touch-use-label');
+
+const paramsInit = new URLSearchParams(window.location.search);
+const isTouchUi = (() => {
+  if (paramsInit.get('touch') === '1') return true;
+  if (typeof window === 'undefined') return false;
+  const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+  const hasTouch = (navigator.maxTouchPoints || 0) > 0;
+  return coarse || (hasTouch && window.innerWidth <= 1024);
+})();
+if (isTouchUi && elTitleHint) {
+  elTitleHint.textContent = 'Left Stick Move  ·  Drag Right Look  ·  Tap Use Interact';
+}
+document.body.classList.toggle('touch-ui', isTouchUi);
 
 let gameState = 'title'; // 'title' | 'playing' | 'paused'
 const player = {
@@ -215,14 +276,51 @@ let lastDragY = 0;
 let toastTimer = 0;
 let interactCooldown = 0;
 
+// Save checkpoint persistence & boxless typewriter state
+const SAVE_KEY = 'uninvited_save_v1';
+let lastSavedCheckpoint = 'start';
+let chaptersModalOpen = false;
+let typewriterTimer = 0;
+let typewriterFullText = '';
+let typewriterIndex = 0;
+let typewriterDone = true;
+
+// Multi-touch virtual joystick & camera look state
+const touchMove = { pointerId: null, originX: 0, originY: 0, x: 0, y: 0, maxR: 38 };
+const touchLook = { pointerId: null, lastX: 0, lastY: 0 };
+
+function resetMoveStick() {
+  touchMove.pointerId = null;
+  touchMove.x = 0;
+  touchMove.y = 0;
+  elTouchMovePad?.classList.remove('active');
+  if (elTouchMoveKnob) {
+    elTouchMoveKnob.style.transform = 'translate3d(0px, 0px, 0px)';
+  }
+}
+
+function resetTouchControls() {
+  resetMoveStick();
+  touchLook.pointerId = null;
+}
+
 // Hotbar, inventory, TV, evening & post-glitch story chapter state
 let hasFood = false;
 let selectedSlot = 2; // 1 = food, 2 = flashlight, 3 = key
 let invOpen = false;
 let tvOn = false;
 let isEvening = false;
-let storyStage = 'none'; // 'none' | 'take_food' | 'tv_sit' | 'watching_tv' | 'sleep_black' | 'knock_wake' | 'check_door' | 'door_lines' | 'cut_to_hotel' | 'hotel' | 'cut_to_ending' | 'ending'
+let lightingMode = 'day'; // 'day' | 'evening' | 'midnight' | 'hotel'
+const houseLights = {
+  hallway: true,
+  living: true,
+  kitchen: true,
+  bedroom: true,
+  bathroom: true,
+};
+let storyStage = 'none'; // 'none' | 'take_food' | 'tv_sit' | 'watching_tv' | 'sleep_black' | 'knock_wake' | 'check_door' | 'door_lines' | 'cut_to_hotel' | 'hotel' | 'cut_to_ending' | 'ending' | 'midnight_sleep' | 'ch2_title' | 'ch2_wake_lines' | 'ch2_lights' | 'ch2_basement_lines' | 'enter_basement' | 'ch2_blackout'
 let stageTimer = 0;
+let ch2EndTimer = 0;
 let knockShakeTimer = 0;
 let hotelFatherWalkT = 0;
 let hotelCamPos = new THREE.Vector3(HOTEL_ORIGIN.x + 0.55, HOTEL_ORIGIN.y + 1.55, HOTEL_ORIGIN.z + 3.0);
@@ -258,9 +356,19 @@ function setBodyState(state) {
   elIntro.classList.toggle('hidden', state !== 'title');
   elHud.classList.toggle('hidden', state !== 'playing');
   elPause.classList.toggle('hidden', state !== 'paused');
+  if (state === 'title') {
+    stopTypewriter();
+    elDialogue.classList.add('hidden');
+    elInvModal.classList.add('hidden');
+    invOpen = false;
+    setSleepOverlay(false);
+    setChapterTitle('');
+    refreshMenuSaveUi();
+  }
   if (state !== 'playing') {
     keysHeld.clear();
     draggingLook = false;
+    resetTouchControls();
     elPrompt.textContent = '';
     if (document.pointerLockElement === renderer.domElement) {
       document.exitPointerLock?.();
@@ -275,8 +383,55 @@ function showToast(msg) {
   toastTimer = window.setTimeout(() => elToast.classList.remove('show'), 2200);
 }
 
+function refreshRoomLight(roomId) {
+  const pt = roomLights[roomId];
+  const spec = ROOM_LIGHT_SPECS[roomId];
+  if (!pt || !spec) return;
+  if (lightingMode === 'hotel' || !houseLights[roomId]) {
+    pt.intensity = 0;
+    return;
+  }
+  if (lightingMode === 'midnight') {
+    pt.color.setHex(spec.midCol);
+    pt.intensity = spec.midInt;
+  } else if (lightingMode === 'evening') {
+    pt.color.setHex(spec.eveCol);
+    pt.intensity = spec.eveInt;
+  } else {
+    pt.color.setHex(spec.dayCol);
+    pt.intensity = spec.dayInt;
+  }
+}
+
+function setRoomLightState(roomId, on) {
+  houseLights[roomId] = Boolean(on);
+  world.setRoomLight(roomId, houseLights[roomId]);
+  refreshRoomLight(roomId);
+}
+
+function setAllRoomLights(on) {
+  for (const sw of LIGHT_SWITCHES) {
+    setRoomLightState(sw.id, on);
+  }
+}
+
 function applyLightingPreset(mode) {
-  if (mode === 'evening') {
+  lightingMode = mode;
+  if (mode === 'midnight') {
+    isEvening = true;
+    world.setEvening(true);
+    scene.background.setHex(0x0b0f18);
+    scene.fog.color.setHex(0x0e131e);
+    scene.fog.density = 0.024;
+    hemi.color.setHex(0x283552);
+    hemi.groundColor.setHex(0x0d1014);
+    hemi.intensity = 0.11;
+    sun.color.setHex(0x6d87b8);
+    sun.intensity = 0.09;
+    rimLight.intensity = 0.04;
+    renderer.toneMappingExposure = 0.74;
+    scene.environmentIntensity = 0.04;
+  } else if (mode === 'evening') {
     isEvening = true;
     world.setEvening(true);
     scene.background.setHex(EVENING_SKY_HEX);
@@ -288,12 +443,6 @@ function applyLightingPreset(mode) {
     sun.color.setHex(0x7c96c4);
     sun.intensity = 0.12;
     rimLight.intensity = 0.06;
-    livingGlow.color.setHex(0xffb870);
-    livingGlow.intensity = 0.95;
-    kitchenGlow.color.setHex(0xffc98a);
-    kitchenGlow.intensity = 0.72;
-    backGlow.color.setHex(0xffb870);
-    backGlow.intensity = 0.58;
     renderer.toneMappingExposure = 0.66;
     scene.environmentIntensity = 0.04;
   } else if (mode === 'hotel') {
@@ -306,9 +455,6 @@ function applyLightingPreset(mode) {
     hemi.intensity = 0.28;
     sun.intensity = 0.0;
     rimLight.intensity = 0.0;
-    livingGlow.intensity = 0;
-    kitchenGlow.intensity = 0;
-    backGlow.intensity = 0;
     renderer.toneMappingExposure = 0.96;
     scene.environmentIntensity = 0.06;
   } else {
@@ -323,24 +469,33 @@ function applyLightingPreset(mode) {
     sun.color.setHex(0xf2e5ce);
     sun.intensity = 1.48;
     rimLight.intensity = 0.3;
-    livingGlow.color.setHex(0xe8cfa8);
-    livingGlow.intensity = 2.2;
-    kitchenGlow.color.setHex(0xede0c2);
-    kitchenGlow.intensity = 2.2;
-    backGlow.color.setHex(0xe6d1b0);
-    backGlow.intensity = 2.0;
     renderer.toneMappingExposure = BASE_EXPOSURE;
     scene.environmentIntensity = 0.22;
+  }
+  for (const sw of LIGHT_SWITCHES) {
+    refreshRoomLight(sw.id);
   }
 }
 
 function setSleepOverlay(active) {
   elSleepOverlay.classList.toggle('hidden', !active);
   if (active) {
-    // Force layout frame so CSS opacity fades smoothly when needed
     elSleepOverlay.classList.add('active');
   } else {
     elSleepOverlay.classList.remove('active');
+    clearTimeout(ch2EndTimer);
+    ch2EndTimer = 0;
+    elCh2EndCard?.classList.add('hidden');
+  }
+}
+
+function setChapterTitle(text) {
+  if (text) {
+    elChapterTitle.textContent = text;
+    elChapterTitle.classList.remove('hidden');
+  } else {
+    elChapterTitle.textContent = '';
+    elChapterTitle.classList.add('hidden');
   }
 }
 
@@ -356,10 +511,17 @@ function updateHotbarUi() {
     storyStage === 'cut_to_hotel' ||
     storyStage === 'hotel' ||
     storyStage === 'cut_to_ending' ||
-    storyStage === 'ending';
+    storyStage === 'ending' ||
+    storyStage === 'ch2_title' ||
+    storyStage === 'ch2_wake_lines' ||
+    storyStage === 'ch2_basement_lines' ||
+    storyStage === 'ch2_blackout';
 
   elHotbar.classList.toggle('hidden', hideHotbar);
   elCrosshair.classList.toggle('hidden', hideHotbar || invOpen);
+  const showTouch = isTouchUi && !hideHotbar && !invOpen;
+  elTouchControls.classList.toggle('hidden', !showTouch);
+  if (!showTouch) resetTouchControls();
 
   elSlot1.classList.toggle('empty', !hasFood);
   elSlot1.querySelector('.slot-label').textContent = hasFood ? 'Food' : 'Empty';
@@ -438,13 +600,18 @@ function updateTaskUi() {
     storyStage === 'none';
   btnSkipTasks.classList.toggle('hidden', !showSkip);
 
-  const storyObj = getStoryObjective(storyStage, { tvOn });
+  const storyObj = getStoryObjective(storyStage, { tvOn, houseLights });
   if (storyObj) {
     elTaskPanel.classList.remove('hidden');
     elTaskProgress.textContent = storyObj.progress;
     elActiveTaskLabel.textContent = storyObj.label;
-    elActiveTaskMeta.textContent = '';
-    elActiveTaskMeta.classList.add('hidden');
+    if (storyObj.meta) {
+      elActiveTaskMeta.textContent = storyObj.meta;
+      elActiveTaskMeta.classList.remove('hidden');
+    } else {
+      elActiveTaskMeta.textContent = '';
+      elActiveTaskMeta.classList.add('hidden');
+    }
     updateHotbarUi();
     return;
   }
@@ -459,7 +626,11 @@ function updateTaskUi() {
     storyStage === 'cut_to_hotel' ||
     storyStage === 'hotel' ||
     storyStage === 'cut_to_ending' ||
-    storyStage === 'ending'
+    storyStage === 'ending' ||
+    storyStage === 'ch2_title' ||
+    storyStage === 'ch2_wake_lines' ||
+    storyStage === 'ch2_basement_lines' ||
+    storyStage === 'ch2_blackout'
   ) {
     elTaskPanel.classList.add('hidden');
     updateHotbarUi();
@@ -524,8 +695,12 @@ function completeTask(id, message) {
   updateTaskUi();
   sound.playTaskDone();
   if (completedTasks.size === TASK_LIST.length) {
+    saveCheckpoint('door');
     triggerParentsToFrontDoor();
   } else {
+    if (id === 'rooms') saveCheckpoint('task_microwave');
+    else if (id === 'microwave') saveCheckpoint('task_generator');
+    else if (id === 'generator') saveCheckpoint('task_ac');
     showToast(message);
   }
 }
@@ -537,6 +712,9 @@ function setDoorOpen(id, open) {
   door.targetAngle = open ? door.baseAngle + door.openAngle : door.baseAngle;
   if (open) openDoorIds.add(id);
   else openDoorIds.delete(id);
+  if (id === BASEMENT.doorId) {
+    world.setBasementLightOn(open);
+  }
   sound.playDoor(open);
 }
 
@@ -546,23 +724,185 @@ function getActiveDialogueList() {
   if (storyStage === 'knock_wake') return KNOCK_WAKE_DIALOGUE;
   if (storyStage === 'door_lines') return DOOR_CHECK_DIALOGUE;
   if (storyStage === 'hotel') return HOTEL_DIALOGUE;
+  if (storyStage === 'ch2_wake_lines') return CH2_KNOCK_DIALOGUE;
+  if (storyStage === 'ch2_basement_lines') return BASEMENT_OPEN_DIALOGUE;
   return null;
+}
+
+function getSavedCheckpointId() {
+  try {
+    const raw = window.localStorage.getItem(SAVE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.checkpointId === 'string') {
+      if (CHECKPOINTS.some((cp) => cp.id === parsed.checkpointId)) {
+        return parsed.checkpointId;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function saveCheckpoint(checkpointId) {
+  lastSavedCheckpoint = checkpointId;
+  try {
+    window.localStorage.setItem(
+      SAVE_KEY,
+      JSON.stringify({ checkpointId, savedAt: Date.now() })
+    );
+  } catch {
+    // Ignore storage quota/privacy failures
+  }
+  refreshMenuSaveUi();
+}
+
+function clearSavedCheckpoint() {
+  lastSavedCheckpoint = 'start';
+  try {
+    window.localStorage.removeItem(SAVE_KEY);
+  } catch {
+    // Ignore storage failures
+  }
+  refreshMenuSaveUi();
+}
+
+function refreshMenuSaveUi() {
+  const saved = getSavedCheckpointId();
+  if (btnContinue) btnContinue.disabled = !saved;
+  if (elMenuSaveNote) {
+    if (!saved) {
+      elMenuSaveNote.textContent = '';
+    } else {
+      const cp = CHECKPOINTS.find((c) => c.id === saved);
+      elMenuSaveNote.textContent = cp ? `Saved · ${cp.chapter} — ${cp.label}` : '';
+    }
+  }
+}
+
+function renderChaptersModal() {
+  if (!elChapterList || !elCheckpointList) return;
+  const saved = getSavedCheckpointId() || lastSavedCheckpoint;
+  elChapterList.innerHTML = '';
+  for (const ch of CHAPTERS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'chapter-row';
+    const top = document.createElement('div');
+    top.className = 'chapter-row-top';
+    const num = document.createElement('span');
+    num.className = 'chapter-num';
+    num.textContent = ch.num;
+    const title = document.createElement('span');
+    title.className = 'chapter-title-text';
+    title.textContent = ch.title;
+    top.appendChild(num);
+    top.appendChild(title);
+    const desc = document.createElement('div');
+    desc.className = 'chapter-desc';
+    desc.textContent = ch.desc;
+    btn.appendChild(top);
+    btn.appendChild(desc);
+    btn.addEventListener('click', () => {
+      sound.unlock();
+      toggleChaptersModal(false);
+      loadCheckpoint(ch.checkpointId);
+    });
+    elChapterList.appendChild(btn);
+  }
+
+  elCheckpointList.innerHTML = '';
+  for (const cp of CHECKPOINTS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `cp-btn${saved === cp.id ? ' active' : ''}`;
+    btn.dataset.checkpoint = cp.id;
+    const tag = document.createElement('span');
+    tag.className = 'cp-ch';
+    tag.textContent = cp.chapter;
+    const lbl = document.createElement('span');
+    lbl.className = 'cp-label';
+    lbl.textContent = cp.label;
+    btn.appendChild(tag);
+    btn.appendChild(lbl);
+    btn.addEventListener('click', () => {
+      sound.unlock();
+      toggleChaptersModal(false);
+      loadCheckpoint(cp.id);
+    });
+    elCheckpointList.appendChild(btn);
+  }
+}
+
+function toggleChaptersModal(forceOpen) {
+  const next = typeof forceOpen === 'boolean' ? forceOpen : !chaptersModalOpen;
+  chaptersModalOpen = next;
+  elChaptersModal.classList.toggle('hidden', !chaptersModalOpen);
+  if (chaptersModalOpen) {
+    keysHeld.clear();
+    resetTouchControls();
+    if (document.pointerLockElement === renderer.domElement) {
+      document.exitPointerLock?.();
+    }
+    renderChaptersModal();
+  }
+}
+
+function stopTypewriter() {
+  clearTimeout(typewriterTimer);
+  typewriterTimer = 0;
+  typewriterDone = true;
+  if (elDialogueCursor) elDialogueCursor.classList.add('idle');
+}
+
+function finishTypewriterNow() {
+  clearTimeout(typewriterTimer);
+  typewriterTimer = 0;
+  typewriterIndex = typewriterFullText.length;
+  typewriterDone = true;
+  elDialogueText.textContent = typewriterFullText;
+  if (elDialogueCursor) elDialogueCursor.classList.add('idle');
+  if (elDialogueNextHint) elDialogueNextHint.classList.remove('hidden');
+}
+
+function startTypewriter(text) {
+  stopTypewriter();
+  typewriterFullText = text || '';
+  typewriterIndex = 0;
+  typewriterDone = false;
+  elDialogueText.textContent = '';
+  if (elDialogueCursor) elDialogueCursor.classList.remove('idle');
+  if (elDialogueNextHint) elDialogueNextHint.classList.add('hidden');
+
+  const step = () => {
+    if (typewriterDone) return;
+    if (typewriterIndex >= typewriterFullText.length) {
+      finishTypewriterNow();
+      return;
+    }
+    const ch = typewriterFullText[typewriterIndex++];
+    elDialogueText.textContent = typewriterFullText.slice(0, typewriterIndex);
+    let delay = 24;
+    if (ch === '.' || ch === '?' || ch === '!') delay = 165;
+    else if (ch === ',' || ch === '—') delay = 90;
+    typewriterTimer = window.setTimeout(step, delay);
+  };
+  typewriterTimer = window.setTimeout(step, 35);
 }
 
 function updateDialogueUi() {
   const list = getActiveDialogueList();
   if (!list) {
+    stopTypewriter();
     elDialogue.classList.add('hidden');
     return;
   }
   const line = list[dialogueIndex];
-  elDialogueSpeaker.textContent = line.speaker;
+  elDialogueSpeaker.textContent = `${line.speaker}:`;
   elDialogueSpeaker.dataset.role = line.role;
-  elDialogueStep.textContent = `${dialogueIndex + 1}/${list.length}`;
-  elDialogueText.textContent = line.text;
-  btnDialogueNext.innerHTML =
-    dialogueIndex === list.length - 1 ? 'Done <kbd>E</kbd>' : 'Next <kbd>E</kbd>';
   elDialogue.classList.remove('hidden');
+  startTypewriter(line.text);
 }
 
 function startParentsDialogue() {
@@ -641,6 +981,10 @@ function snapHotelCamera(shot) {
 }
 
 function advanceActiveDialogue() {
+  if (!typewriterDone) {
+    finishTypewriterNow();
+    return;
+  }
   if (parentsState === 'talking') {
     if (dialogueIndex + 1 < PARENT_DIALOGUE.length) {
       dialogueIndex += 1;
@@ -651,6 +995,7 @@ function advanceActiveDialogue() {
     } else {
       parentsWalkStarted = true;
       parentsState = 'walking';
+      saveCheckpoint('glitch');
       updateTaskUi();
       updateDialogueUi();
     }
@@ -663,6 +1008,7 @@ function advanceActiveDialogue() {
     } else {
       glitchPhase = 'done';
       storyStage = 'take_food';
+      saveCheckpoint('hotbar');
       updateDialogueUi();
       updateTaskUi();
       showToast('Take out food from the oven');
@@ -670,10 +1016,16 @@ function advanceActiveDialogue() {
     return;
   }
   if (storyStage === 'knock_wake') {
-    storyStage = 'check_door';
-    updateDialogueUi();
-    updateTaskUi();
-    showToast('Check who is at the front door');
+    if (dialogueIndex + 1 < KNOCK_WAKE_DIALOGUE.length) {
+      dialogueIndex += 1;
+      updateDialogueUi();
+    } else {
+      storyStage = 'check_door';
+      saveCheckpoint('evening');
+      updateDialogueUi();
+      updateTaskUi();
+      showToast('Check who is at the front door');
+    }
     return;
   }
   if (storyStage === 'door_lines') {
@@ -683,6 +1035,7 @@ function advanceActiveDialogue() {
     } else {
       storyStage = 'cut_to_hotel';
       stageTimer = 0;
+      saveCheckpoint('hotel');
       updateDialogueUi();
       updateTaskUi();
       setSleepOverlay(true);
@@ -699,9 +1052,36 @@ function advanceActiveDialogue() {
     } else {
       storyStage = 'cut_to_ending';
       stageTimer = 0;
+      saveCheckpoint('midnight');
       updateDialogueUi();
       updateTaskUi();
       setSleepOverlay(true);
+    }
+    return;
+  }
+  if (storyStage === 'ch2_wake_lines') {
+    if (dialogueIndex + 1 < CH2_KNOCK_DIALOGUE.length) {
+      dialogueIndex += 1;
+      updateDialogueUi();
+    } else {
+      storyStage = 'ch2_lights';
+      saveCheckpoint('ch2_lights');
+      updateDialogueUi();
+      updateTaskUi();
+      showToast('Turn on house lights & check the hallway');
+    }
+    return;
+  }
+  if (storyStage === 'ch2_basement_lines') {
+    if (dialogueIndex + 1 < BASEMENT_OPEN_DIALOGUE.length) {
+      dialogueIndex += 1;
+      updateDialogueUi();
+    } else {
+      storyStage = 'enter_basement';
+      saveCheckpoint('basement_open');
+      updateDialogueUi();
+      updateTaskUi();
+      showToast('Enter the basement');
     }
   }
 }
@@ -713,6 +1093,7 @@ function enterHotelScene(startIndex = 0) {
   world.setHotelActive(true);
   applyLightingPreset('hotel');
   setSleepOverlay(false);
+  setChapterTitle('');
   snapHotelCamera(HOTEL_DIALOGUE[dialogueIndex].shot);
   camera.position.copy(hotelCamPos);
   camera.lookAt(hotelCamLook);
@@ -725,6 +1106,7 @@ function enterHotelScene(startIndex = 0) {
 
 function enterEndingTvDinner() {
   storyStage = 'ending';
+  stageTimer = 0;
   world.setHotelActive(false);
   applyLightingPreset('evening');
   tvOn = true;
@@ -732,6 +1114,7 @@ function enterEndingTvDinner() {
   world.setSofaBowlVisible(true);
   setDoorOpen('front', false);
   setSleepOverlay(false);
+  setChapterTitle('');
   mountEl.classList.remove('sleep-blur');
   mountEl.style.removeProperty('--sleep-blur');
   mountEl.style.removeProperty('--sleep-bright');
@@ -749,6 +1132,61 @@ function enterEndingTvDinner() {
   showToast('Evening — dinner & TV');
 }
 
+function enterMidnightSleep() {
+  storyStage = 'midnight_sleep';
+  stageTimer = 0;
+  world.setHotelActive(false);
+  tvOn = false;
+  world.setTvOn(false);
+  world.setSofaBowlVisible(false);
+  applyLightingPreset('midnight');
+  setAllRoomLights(true);
+  world.setBasementLightOn(false);
+  world.setDoorImmediate(BASEMENT.doorId, false);
+  openDoorIds.delete(BASEMENT.doorId);
+  setDoorOpen('front', false);
+  setSleepOverlay(false);
+  setChapterTitle('');
+  mountEl.classList.remove('sleep-blur');
+  mountEl.style.removeProperty('--sleep-blur');
+  mountEl.style.removeProperty('--sleep-bright');
+  player.x = -2.75;
+  player.z = 3.15;
+  player.y = HOUSE.floorY + EYE_HEIGHT;
+  player.yaw = -0.62;
+  player.pitch = -0.02;
+  camera.position.set(player.x, player.y, player.z);
+  camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
+  camera.updateMatrixWorld(true);
+  lastZone = getZoneName(player.x, player.z, player.y - EYE_HEIGHT);
+  elZone.textContent = lastZone;
+  updateTaskUi();
+  showToast('Midnight — turn off all lights & go to sleep');
+}
+
+function enterChapter2BasementDiscovery() {
+  world.setHotelActive(false);
+  tvOn = false;
+  world.setTvOn(false);
+  world.setSofaBowlVisible(false);
+  applyLightingPreset('midnight');
+  setAllRoomLights(true);
+  world.setDoorImmediate(BASEMENT.doorId, true);
+  openDoorIds.add(BASEMENT.doorId);
+  world.setBasementLightOn(true);
+  setSleepOverlay(false);
+  setChapterTitle('');
+  player.x = -0.8;
+  player.z = -0.75;
+  player.y = HOUSE.floorY + EYE_HEIGHT;
+  player.yaw = -Math.PI / 2;
+  player.pitch = -0.22;
+  camera.position.set(player.x, player.y, player.z);
+  camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
+  camera.updateMatrixWorld(true);
+  startDialogueStage('ch2_basement_lines');
+}
+
 function clearGlitchVisuals() {
   world.resetGlitch();
   elGlitchOverlay.classList.remove('active', 'pulse');
@@ -760,7 +1198,7 @@ function clearGlitchVisuals() {
   mountEl.style.removeProperty('--gdesat');
   mountEl.style.removeProperty('--gcontrast');
   mountEl.style.removeProperty('--ghue');
-  applyLightingPreset(isEvening ? 'evening' : 'day');
+  applyLightingPreset(lightingMode === 'midnight' ? 'midnight' : isEvening ? 'evening' : 'day');
 }
 
 function resetRun() {
@@ -801,13 +1239,17 @@ function resetRun() {
   knockShakeTimer = 0;
   hotelFatherWalkT = 0;
   isEvening = false;
+  lightingMode = 'day';
   setSleepOverlay(false);
+  setChapterTitle('');
   mountEl.classList.remove('sleep-blur');
   mountEl.style.removeProperty('--sleep-blur');
   mountEl.style.removeProperty('--sleep-bright');
   clearGlitchVisuals();
   world.setHotelActive(false);
   world.setEvening(false);
+  world.setBasementLightOn(false);
+  setAllRoomLights(true);
   world.setTvOn(false);
   world.setSofaBowlVisible(false);
   world.setMicrowaveFoodVisible(true);
@@ -908,6 +1350,10 @@ function getNearbyInteractable() {
   }
 
   for (const d of world.doors) {
+    // Avoid showing "Close Basement door" or adjacent "Open Bathroom door" while walking into the open stairwell
+    if (storyStage === 'enter_basement' && (d.id === BASEMENT.doorId || d.id === 'bathroom') && player.z > -1.65 && player.z < 0.05) {
+      continue;
+    }
     const cx = (d.collider.minX + d.collider.maxX) * 0.5;
     const cz = (d.collider.minZ + d.collider.maxZ) * 0.5;
     const dist = Math.hypot(player.x - cx, player.z - cz);
@@ -929,6 +1375,20 @@ function getNearbyInteractable() {
     best = { kind: 'sofa', meta: { label: INTERACT_TARGETS.sofa.label } };
   }
 
+  for (const sw of LIGHT_SWITCHES) {
+    const swDist = Math.hypot(player.x - sw.x, player.z - sw.z);
+    if (swDist < 2.1 && isFacing(sw.x, sw.z, 0.25) && swDist < bestDist) {
+      bestDist = swDist;
+      best = { kind: 'switch', meta: { id: sw.id, label: sw.label } };
+    }
+  }
+
+  const bedDist = Math.hypot(player.x - INTERACT_TARGETS.bed.x, player.z - INTERACT_TARGETS.bed.z);
+  if (bedDist < INTERACT_TARGETS.bed.interactRange && isFacing(INTERACT_TARGETS.bed.x, INTERACT_TARGETS.bed.z, 0.22) && bedDist < bestDist) {
+    bestDist = bedDist;
+    best = { kind: 'bed', meta: { label: INTERACT_TARGETS.bed.label } };
+  }
+
   const genDist = Math.hypot(player.x - INTERACT_TARGETS.generator.x, player.z - INTERACT_TARGETS.generator.z);
   if (genDist < INTERACT_TARGETS.generator.checkRange && isFacing(INTERACT_TARGETS.generator.x, INTERACT_TARGETS.generator.z, 0.2) && genDist < bestDist) {
     best = { kind: 'generator', meta: { label: INTERACT_TARGETS.generator.label } };
@@ -941,6 +1401,7 @@ function getPromptText(target) {
   const lockedUi =
     !target ||
     invOpen ||
+    chaptersModalOpen ||
     parentsState === 'talking' ||
     glitchPhase === 'glitching' ||
     glitchPhase === 'monologue' ||
@@ -951,13 +1412,27 @@ function getPromptText(target) {
     storyStage === 'cut_to_hotel' ||
     storyStage === 'hotel' ||
     storyStage === 'cut_to_ending' ||
-    storyStage === 'ending';
+    storyStage === 'ending' ||
+    storyStage === 'ch2_title' ||
+    storyStage === 'ch2_wake_lines' ||
+    storyStage === 'ch2_basement_lines' ||
+    storyStage === 'ch2_blackout';
   if (lockedUi) return '';
   if (target.kind === 'parents') {
     return parentsState === 'sitting' ? '[E] Mom & Dad (talking)' : '[E] Talk to Mom & Dad';
   }
   if (target.kind === 'door') {
     return `[E] ${target.door.open ? 'Close' : 'Open'} ${target.door.label}`;
+  }
+  if (target.kind === 'switch') {
+    const isOn = Boolean(houseLights[target.meta.id]);
+    return `[E] ${isOn ? 'Turn off' : 'Turn on'} ${target.meta.label}`;
+  }
+  if (target.kind === 'bed') {
+    if (storyStage === 'midnight_sleep') {
+      return areAllHouseLightsOff(houseLights) ? '[E] Go to sleep' : 'Turn off all house lights first';
+    }
+    return '[E] Bed';
   }
   if (target.kind === 'microwave') {
     if (storyStage === 'take_food' && !hasFood) return '[E] Take out heated food';
@@ -988,7 +1463,9 @@ function isDialogueLocked() {
     glitchPhase === 'monologue' ||
     storyStage === 'knock_wake' ||
     storyStage === 'door_lines' ||
-    storyStage === 'hotel'
+    storyStage === 'hotel' ||
+    storyStage === 'ch2_wake_lines' ||
+    storyStage === 'ch2_basement_lines'
   );
 }
 
@@ -999,7 +1476,9 @@ function isCutsceneLocked() {
     storyStage === 'sleep_black' ||
     storyStage === 'cut_to_hotel' ||
     storyStage === 'cut_to_ending' ||
-    storyStage === 'ending'
+    storyStage === 'ending' ||
+    storyStage === 'ch2_title' ||
+    storyStage === 'ch2_blackout'
   );
 }
 
@@ -1008,7 +1487,7 @@ function triggerInteract() {
     advanceActiveDialogue();
     return;
   }
-  if (isCutsceneLocked() || invOpen || interactCooldown > 0) return;
+  if (isCutsceneLocked() || invOpen || chaptersModalOpen || interactCooldown > 0) return;
   const target = getNearbyInteractable();
   if (!target) return;
 
@@ -1116,6 +1595,59 @@ function triggerInteract() {
     return;
   }
 
+  if (target.kind === 'switch') {
+    const swId = target.meta.id;
+    const next = !houseLights[swId];
+    setRoomLightState(swId, next);
+    sound.playLightSwitch(next);
+    interactCooldown = 0.22;
+    updateTaskUi();
+    if (storyStage === 'midnight_sleep') {
+      if (areAllHouseLightsOff(houseLights)) {
+        showToast('All lights off — go to the bedroom to sleep');
+      } else {
+        showToast(`${target.meta.label} ${next ? 'on' : 'off'}`);
+      }
+    } else if (storyStage === 'ch2_lights' && hasEnoughCh2LightsOn(houseLights)) {
+      showToast('Check the hallway');
+    } else {
+      showToast(`${target.meta.label} ${next ? 'on' : 'off'}`);
+    }
+    return;
+  }
+
+  if (target.kind === 'bed') {
+    interactCooldown = 0.3;
+    if (storyStage === 'midnight_sleep') {
+      if (!areAllHouseLightsOff(houseLights)) {
+        showToast('Turn off all the house lights first');
+        return;
+      }
+      storyStage = 'ch2_title';
+      stageTimer = 0;
+      keysHeld.clear();
+      elPrompt.textContent = '';
+      if (document.pointerLockElement === renderer.domElement) {
+        document.exitPointerLock?.();
+      }
+      setSleepOverlay(true);
+      setChapterTitle(CHAPTER_2_TITLE);
+      // Silently open the basement door while the player sleeps
+      world.setDoorImmediate(BASEMENT.doorId, true);
+      openDoorIds.add(BASEMENT.doorId);
+      world.setBasementLightOn(true);
+      player.x = -3.85;
+      player.z = -2.4;
+      player.y = HOUSE.floorY + EYE_HEIGHT;
+      player.yaw = -Math.PI / 2;
+      player.pitch = -0.02;
+      updateTaskUi();
+      return;
+    }
+    showToast('You are not ready to sleep yet');
+    return;
+  }
+
   if (target.kind === 'generator') {
     interactCooldown = 0.25;
     if (!generatorChecked) {
@@ -1130,8 +1662,7 @@ function triggerInteract() {
 
 function toggleFlashlight() {
   player.flash = !player.flash;
-  flashlight.visible = player.flash;
-  flashlight.intensity = player.flash ? 20 : 0;
+  flashlight.intensity = player.flash ? 24 : 0;
   sound.playFlashlight(player.flash);
   showToast(player.flash ? 'Lantern on' : 'Lantern off');
 }
@@ -1142,10 +1673,51 @@ function updateMuteUi() {
 }
 
 // Button handlers
-document.querySelector('#start').addEventListener('click', () => startGame({ fresh: true }));
+document.querySelector('#start').addEventListener('click', () => {
+  sound.unlock();
+  startGame({ fresh: true });
+});
+btnContinue?.addEventListener('click', () => {
+  sound.unlock();
+  const saved = getSavedCheckpointId();
+  if (saved) loadCheckpoint(saved);
+  else startGame({ fresh: true });
+});
+btnChapters?.addEventListener('click', () => {
+  sound.unlock();
+  toggleChaptersModal(true);
+});
+btnMenuRestart?.addEventListener('click', () => {
+  sound.unlock();
+  clearSavedCheckpoint();
+  startGame({ fresh: true });
+});
+btnChaptersClose?.addEventListener('click', () => toggleChaptersModal(false));
+btnPauseChapters?.addEventListener('click', () => {
+  sound.unlock();
+  toggleChaptersModal(true);
+});
+btnDevCp?.addEventListener('click', (e) => {
+  e.currentTarget.blur();
+  sound.unlock();
+  toggleChaptersModal(true);
+});
+
 document.querySelector('#resume').addEventListener('click', () => resumeGame());
-document.querySelector('#pause-restart').addEventListener('click', () => startGame({ fresh: true }));
+document.querySelector('#pause-restart').addEventListener('click', () => {
+  clearSavedCheckpoint();
+  startGame({ fresh: true });
+});
 document.querySelector('#pause-title-btn').addEventListener('click', () => {
+  resetRun();
+  setBodyState('title');
+});
+btnEndChapters?.addEventListener('click', () => {
+  sound.unlock();
+  toggleChaptersModal(true);
+});
+btnEndMenu?.addEventListener('click', () => {
+  sound.unlock();
   resetRun();
   setBodyState('title');
 });
@@ -1169,10 +1741,9 @@ document.querySelector('#btn-restart').addEventListener('click', (e) => {
   e.currentTarget.blur();
   startGame({ fresh: true });
 });
-btnDialogueNext.addEventListener('click', (e) => {
-  e.currentTarget.blur();
+elDialogue.addEventListener('click', () => {
   sound.unlock();
-  advanceActiveDialogue();
+  if (isDialogueLocked()) advanceActiveDialogue();
 });
 
 elSlot1.addEventListener('click', (e) => {
@@ -1199,8 +1770,109 @@ btnInvClose.addEventListener('click', (e) => {
   e.currentTarget.blur();
   toggleInventory(false);
 });
+elPrompt.addEventListener('click', (e) => {
+  e.currentTarget.blur();
+  sound.unlock();
+  triggerInteract();
+});
+btnTouchUse.addEventListener('click', (e) => {
+  e.currentTarget.blur();
+  sound.unlock();
+  triggerInteract();
+});
 
-// PointerLock OR smooth drag look on the canvas
+// Prevent pinch zoom & Safari gesture zoom while playing
+window.addEventListener(
+  'gesturestart',
+  (e) => {
+    if (gameState === 'playing') e.preventDefault();
+  },
+  { passive: false }
+);
+
+// Virtual analog thumbstick (multi-touch pointer tracking)
+function updateMoveKnobFromClient(clientX, clientY) {
+  const dx = clientX - touchMove.originX;
+  const dy = clientY - touchMove.originY;
+  const dist = Math.hypot(dx, dy);
+  const clamped = Math.min(dist, touchMove.maxR);
+  const nx = dist > 0.001 ? dx / dist : 0;
+  const ny = dist > 0.001 ? dy / dist : 0;
+  const ox = nx * clamped;
+  const oy = ny * clamped;
+  elTouchMoveKnob.style.transform = `translate3d(${ox.toFixed(1)}px, ${oy.toFixed(1)}px, 0px)`;
+  const norm = clamped / touchMove.maxR;
+  if (norm < 0.14) {
+    touchMove.x = 0;
+    touchMove.y = 0;
+  } else {
+    const scaled = (norm - 0.14) / 0.86;
+    touchMove.x = nx * scaled;
+    touchMove.y = ny * scaled;
+  }
+}
+
+elTouchMovePad.addEventListener('pointerdown', (e) => {
+  if (gameState !== 'playing' || touchMove.pointerId !== null) return;
+  e.preventDefault();
+  e.stopPropagation();
+  sound.unlock();
+  touchMove.pointerId = e.pointerId;
+  const rect = elTouchMovePad.getBoundingClientRect();
+  touchMove.originX = rect.left + rect.width * 0.5;
+  touchMove.originY = rect.top + rect.height * 0.5;
+  touchMove.maxR = Math.max(28, rect.width * 0.36);
+  elTouchMovePad.classList.add('active');
+  elTouchMovePad.setPointerCapture?.(e.pointerId);
+  updateMoveKnobFromClient(e.clientX, e.clientY);
+});
+
+elTouchMovePad.addEventListener('pointermove', (e) => {
+  if (e.pointerId !== touchMove.pointerId) return;
+  e.preventDefault();
+  updateMoveKnobFromClient(e.clientX, e.clientY);
+});
+
+const releaseMoveStick = (e) => {
+  if (e.pointerId !== touchMove.pointerId) return;
+  resetMoveStick();
+};
+elTouchMovePad.addEventListener('pointerup', releaseMoveStick);
+elTouchMovePad.addEventListener('pointercancel', releaseMoveStick);
+elTouchMovePad.addEventListener('lostpointercapture', releaseMoveStick);
+
+// Multi-touch camera look on canvas (independent from joystick pointer)
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (e.pointerType !== 'touch' || gameState !== 'playing') return;
+  if (touchLook.pointerId !== null) return;
+  e.preventDefault();
+  sound.unlock();
+  touchLook.pointerId = e.pointerId;
+  touchLook.lastX = e.clientX;
+  touchLook.lastY = e.clientY;
+  renderer.domElement.setPointerCapture?.(e.pointerId);
+});
+
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (e.pointerId !== touchLook.pointerId || gameState !== 'playing') return;
+  e.preventDefault();
+  const dx = e.clientX - touchLook.lastX;
+  const dy = e.clientY - touchLook.lastY;
+  touchLook.lastX = e.clientX;
+  touchLook.lastY = e.clientY;
+  player.yaw -= dx * 0.0056;
+  player.pitch = THREE.MathUtils.clamp(player.pitch - dy * 0.0046, -1.25, 1.25);
+});
+
+const releaseTouchLook = (e) => {
+  if (e.pointerId !== touchLook.pointerId) return;
+  touchLook.pointerId = null;
+};
+renderer.domElement.addEventListener('pointerup', releaseTouchLook);
+renderer.domElement.addEventListener('pointercancel', releaseTouchLook);
+renderer.domElement.addEventListener('lostpointercapture', releaseTouchLook);
+
+// PointerLock OR smooth drag look on the canvas (desktop mouse)
 renderer.domElement.addEventListener('mousedown', (e) => {
   if (gameState !== 'playing') return;
   sound.unlock();
@@ -1257,6 +1929,10 @@ window.addEventListener('keydown', (e) => {
 
   if (e.code === 'Escape' || e.code === 'KeyP') {
     e.preventDefault();
+    if (chaptersModalOpen) {
+      toggleChaptersModal(false);
+      return;
+    }
     if (invOpen) {
       toggleInventory(false);
       return;
@@ -1266,7 +1942,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
-  if (gameState !== 'playing') return;
+  if (gameState !== 'playing' || chaptersModalOpen) return;
 
   if (isDialogueLocked()) {
     if (!e.repeat && (e.code === 'KeyE' || e.code === 'Enter' || e.code === 'Space')) {
@@ -1309,16 +1985,23 @@ window.addEventListener('keyup', (e) => {
 window.addEventListener('blur', () => {
   keysHeld.clear();
   draggingLook = false;
+  resetTouchControls();
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     keysHeld.clear();
     draggingLook = false;
+    resetTouchControls();
   }
 });
 
 renderer.domElement.addEventListener('webglcontextlost', (e) => {
   e.preventDefault();
+});
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+  if (!isSoftwareGl) {
+    renderer.compile(scene, camera);
+  }
 });
 
 // ===========================================================================
@@ -1430,10 +2113,12 @@ function updatePlaying(dt) {
       renderer.toneMappingExposure = BASE_EXPOSURE - gs.collideIntensity * 0.24 + gs.tickPulse * 0.08;
       hemi.intensity = 0.65 - gs.collideIntensity * 0.34;
       // Safe 1 Hz interior light dip pulses (NO rapid strobe flashes)
-      const lightDip = 0.55 + (1 - gs.tickPulse) * 1.45;
-      livingGlow.intensity = lightDip;
-      kitchenGlow.intensity = lightDip * 0.88;
-      backGlow.intensity = lightDip * 0.82;
+      const lightDip = 0.55 + (1 - gs.tickPulse) * 1.35;
+      for (const sw of LIGHT_SWITCHES) {
+        if (houseLights[sw.id]) {
+          roomLights[sw.id].intensity = lightDip * (sw.id === 'living' ? 1.0 : 0.86);
+        }
+      }
 
       // Safe 1 Hz screen frame pulse (zero rapid strobing)
       elGlitchOverlay.classList.toggle('pulse', gs.tickPulse > 0.08);
@@ -1524,10 +2209,33 @@ function updatePlaying(dt) {
       enterEndingTvDinner();
     }
   } else if (storyStage === 'ending') {
+    stageTimer += dt;
+    if (stageTimer >= 2.8) {
+      enterMidnightSleep();
+      return;
+    }
     const swayYaw = Math.sin(elapsed * 0.28) * 0.03;
     const swayPitch = -0.06 + Math.sin(elapsed * 0.22) * 0.015;
     camera.position.set(player.x, player.y, player.z);
     camera.rotation.set(swayPitch, swayYaw, 0, 'YXZ');
+    camera.updateMatrixWorld(true);
+    return;
+  } else if (storyStage === 'ch2_title') {
+    stageTimer += dt;
+    if (stageTimer >= 3.0) {
+      setChapterTitle('');
+      setSleepOverlay(false);
+      sound.playHeavyBasementKnock();
+      knockShakeTimer = 0.85;
+      startDialogueStage('ch2_wake_lines');
+    }
+    camera.position.set(player.x, player.y, player.z);
+    camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
+    camera.updateMatrixWorld(true);
+    return;
+  } else if (storyStage === 'ch2_blackout') {
+    camera.position.set(player.x, player.y, player.z);
+    camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
     camera.updateMatrixWorld(true);
     return;
   }
@@ -1535,13 +2243,13 @@ function updatePlaying(dt) {
   // Small door-knock wake shake
   if (knockShakeTimer > 0) {
     knockShakeTimer = Math.max(0, knockShakeTimer - dt);
-    const amp = knockShakeTimer / 0.58;
+    const amp = Math.min(1, knockShakeTimer / 0.58);
     shakeX += Math.sin(elapsed * 42) * 0.08 * amp;
     shakeY += Math.cos(elapsed * 37) * 0.055 * amp;
     shakeRoll += Math.sin(elapsed * 29) * 0.018 * amp;
   }
 
-  const movementLocked = invOpen || isDialogueLocked() || isCutsceneLocked();
+  const movementLocked = invOpen || chaptersModalOpen || isDialogueLocked() || isCutsceneLocked();
 
   if (keysHeld.has('KeyJ')) player.yaw += dt * 1.9;
   if (keysHeld.has('KeyL')) player.yaw -= dt * 1.9;
@@ -1554,11 +2262,16 @@ function updatePlaying(dt) {
     if (keysHeld.has('KeyS') || keysHeld.has('ArrowDown')) _move.sub(_forward);
     if (keysHeld.has('KeyD') || keysHeld.has('ArrowRight')) _move.add(_right);
     if (keysHeld.has('KeyA') || keysHeld.has('ArrowLeft')) _move.sub(_right);
+    if (touchMove.x !== 0 || touchMove.y !== 0) {
+      _move.addScaledVector(_right, touchMove.x);
+      _move.addScaledVector(_forward, -touchMove.y);
+    }
   }
 
   let movedDist = 0;
   if (_move.lengthSq() > 0) {
-    _move.normalize().multiplyScalar(player.speed * dt);
+    const moveScale = Math.min(1, _move.length());
+    _move.normalize().multiplyScalar(player.speed * moveScale * dt);
     const resolved = resolvePlayerMove(
       player.x,
       player.z,
@@ -1578,16 +2291,56 @@ function updatePlaying(dt) {
     }
   }
 
+  const currentFeetY = player.y - EYE_HEIGHT;
   const targetY =
     storyStage === 'watching_tv'
       ? HOUSE.floorY + 1.34
-      : walkableFloorY(player.x, player.z) + EYE_HEIGHT;
+      : walkableFloorY(player.x, player.z, currentFeetY) + EYE_HEIGHT;
   player.y = THREE.MathUtils.damp(player.y, targetY, 12, dt);
 
   const bob = movedDist > 0.001 ? Math.sin(player.bobDist * 3.1) * 0.04 : 0;
   camera.position.set(player.x + shakeX, player.y + bob + shakeY, player.z);
   camera.rotation.set(player.pitch, player.yaw, shakeRoll, 'YXZ');
   camera.updateMatrixWorld(true);
+
+  // Chapter 2: Spotting the opened basement door in the hallway once lights are back ON
+  if (storyStage === 'ch2_lights' && hasEnoughCh2LightsOn(houseLights)) {
+    const inHall = player.x > -1.45 && player.x < 1.45 && player.z > -4.6 && player.z < 4.5;
+    if (inHall) {
+      const dx = BASEMENT.doorX - player.x;
+      const dz = -0.8 - player.z;
+      const dist = Math.hypot(dx, dz);
+      const fx = -Math.sin(player.yaw);
+      const fz = -Math.cos(player.yaw);
+      const dot = dist > 0.001 ? (dx * fx + dz * fz) / dist : 1;
+      if (dist < 2.9 || (dist < 5.6 && dot >= 0.35)) {
+        startDialogueStage('ch2_basement_lines');
+      }
+    }
+  }
+
+  // Chapter 2: Taking a step down into the opened basement blacks out the screen
+  if (storyStage === 'enter_basement' && openDoorIds.has(BASEMENT.doorId) && isSteppedIntoBasement(player.x, player.z)) {
+    storyStage = 'ch2_blackout';
+    stageTimer = 0;
+    keysHeld.clear();
+    elPrompt.textContent = '';
+    sound.playBlackoutSting();
+    setSleepOverlay(true);
+    setChapterTitle('');
+    elCh2EndCard?.classList.add('hidden');
+    clearTimeout(ch2EndTimer);
+    ch2EndTimer = window.setTimeout(() => {
+      if (storyStage === 'ch2_blackout') {
+        elCh2EndCard?.classList.remove('hidden');
+        if (document.pointerLockElement === renderer.domElement) {
+          document.exitPointerLock?.();
+        }
+      }
+    }, 1400);
+    updateTaskUi();
+    return;
+  }
 
   // Task 1: Track seen rooms inside the house
   const newRooms = updateSeenRooms(seenRooms, player.x, player.z, player.yaw, openDoorIds);
@@ -1607,9 +2360,17 @@ function updatePlaying(dt) {
     completeTask('generator', 'Generator is working fine');
   }
 
-  // Update contextual interaction prompt
+  // Update contextual interaction prompt & mobile Use button state
   const nearTarget = getNearbyInteractable();
-  elPrompt.textContent = getPromptText(nearTarget);
+  const rawPrompt = getPromptText(nearTarget);
+  elPrompt.textContent = isTouchUi ? rawPrompt.replace(/^\[E\]\s*/i, '') : rawPrompt;
+  const canUse = Boolean(rawPrompt) && !movementLocked;
+  btnTouchUse.classList.toggle('ready', canUse);
+  if (elTouchUseLabel) {
+    if (!canUse) elTouchUseLabel.textContent = 'Use';
+    else if (nearTarget?.kind === 'door') elTouchUseLabel.textContent = nearTarget.door.open ? 'Close' : 'Open';
+    else elTouchUseLabel.textContent = 'Use';
+  }
 
   // Throttled HUD text updates
   const clockStr = formatClock(runSeconds);
@@ -1617,7 +2378,7 @@ function updatePlaying(dt) {
     lastHudClock = clockStr;
     elClock.textContent = clockStr;
   }
-  const zone = getZoneName(player.x, player.z);
+  const zone = getZoneName(player.x, player.z, player.y - EYE_HEIGHT);
   if (zone !== lastZone) {
     lastZone = zone;
     elZone.textContent = zone;
@@ -1642,8 +2403,9 @@ let elapsed = 0;
 
 function afterDraw(cb) {
   const gl = renderer.getContext();
+  const pauseMs = isSoftwareGl ? 35 : 80;
   if (!gl || !gl.fenceSync) {
-    frameId = window.setTimeout(cb, 80);
+    frameId = window.setTimeout(cb, pauseMs);
     return;
   }
   const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -1654,7 +2416,7 @@ function afterDraw(cb) {
       frameId = window.setTimeout(poll, 5);
     } else {
       if (sync) gl.deleteSync(sync);
-      frameId = window.setTimeout(cb, 80);
+      frameId = window.setTimeout(cb, pauseMs);
     }
   };
   frameId = window.setTimeout(poll, 5);
@@ -1663,7 +2425,7 @@ function afterDraw(cb) {
 function tick(now = performance.now()) {
   const rawDt = (now - lastTime) / 1000;
   lastTime = now;
-  const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
+  const dt = Math.min(Math.max(rawDt, 0.001), isSoftwareGl ? 0.14 : 0.05);
   elapsed += dt;
 
   world.updateAnimations(dt, elapsed);
@@ -1673,6 +2435,7 @@ function tick(now = performance.now()) {
   } else if (gameState === 'playing') {
     updatePlaying(dt);
   }
+  document.body.dataset.stage = storyStage;
 
   // Per-frame zero-GC camera frustum + distance culling for smooth FPS (skipped while inside hotel cutaway)
   camera.updateMatrixWorld();
@@ -1693,24 +2456,76 @@ function tick(now = performance.now()) {
 
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
+  camera.fov = getCameraFov(window.innerWidth, window.innerHeight);
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
 });
 
-const params = new URLSearchParams(window.location.search);
-const autostart = params.get('autostart') === '1';
-const stageParam = params.get('stage');
-resetRun();
-if (autostart || stageParam) {
+function loadCheckpoint(id) {
   startGame({ fresh: true, silent: true });
-  if (stageParam === 'sofa') {
+  saveCheckpoint(id);
+  const doneAllParentsGone = () => {
+    for (const t of TASK_LIST) completedTasks.add(t.id);
+    for (const r of HOUSE_ROOMS) seenRooms.add(r);
+    parentsState = 'gone';
+    world.setParentsPose({ motherX: 0, fatherX: 0, z: 22, yaw: 0, mode: 'idle', visible: false, showBags: false });
+    glitchPhase = 'done';
+  };
+
+  if (id === 'start') {
+    updateTaskUi();
+    return;
+  }
+  if (id === 'task_microwave' || id === 'cp_microwave') {
+    for (const r of HOUSE_ROOMS) seenRooms.add(r);
+    completedTasks.add('rooms');
+    player.x = 2.65;
+    player.z = 2.6;
+    player.yaw = -0.35;
+    updateTaskUi();
+    showToast('Checkpoint · Make food (Microwave)');
+    return;
+  }
+  if (id === 'task_generator' || id === 'cp_generator') {
+    for (const r of HOUSE_ROOMS) seenRooms.add(r);
+    completedTasks.add('rooms');
+    completedTasks.add('microwave');
+    microwaveState = 'done';
+    world.setMicrowaveState('done');
+    player.x = 0.0;
+    player.z = 3.85;
+    player.yaw = Math.PI;
+    updateTaskUi();
+    showToast('Checkpoint · Check outside generator');
+    return;
+  }
+  if (id === 'task_ac' || id === 'cp_ac') {
+    for (const r of HOUSE_ROOMS) seenRooms.add(r);
+    completedTasks.add('rooms');
+    completedTasks.add('microwave');
+    completedTasks.add('generator');
+    microwaveState = 'done';
+    generatorChecked = true;
+    world.setMicrowaveState('done');
+    world.setGeneratorChecked(true);
+    player.x = -3.4;
+    player.z = 2.6;
+    player.yaw = 0.36;
+    updateTaskUi();
+    showToast('Checkpoint · Turn on AC');
+    return;
+  }
+  if (id === 'sofa') {
     player.x = -2.15;
     player.z = 1.95;
     player.yaw = 2.38;
     player.pitch = -0.14;
-  } else if (stageParam === 'door') {
+    return;
+  }
+  if (id === 'door') {
     for (const t of TASK_LIST) completedTasks.add(t.id);
+    for (const r of HOUSE_ROOMS) seenRooms.add(r);
     parentsState = 'idle';
     world.setParentsPose({
       motherX: PARENTS_START.motherX,
@@ -1722,18 +2537,11 @@ if (autostart || stageParam) {
       showBags: true,
     });
     updateTaskUi();
-  } else if (stageParam === 'glitch') {
-    for (const t of TASK_LIST) completedTasks.add(t.id);
-    parentsState = 'gone';
-    world.setParentsPose({
-      motherX: 0,
-      fatherX: 0,
-      z: 22,
-      yaw: 0,
-      mode: 'idle',
-      visible: false,
-      showBags: true,
-    });
+    showToast('Checkpoint · Parents at front door');
+    return;
+  }
+  if (id === 'glitch') {
+    doneAllParentsGone();
     afterLeaveElapsed = GLITCH_DELAY_SEC + 0.85;
     glitchPhase = 'waiting';
     player.x = 0.0;
@@ -1741,36 +2549,41 @@ if (autostart || stageParam) {
     player.yaw = 0.58;
     player.pitch = -0.03;
     updateTaskUi();
-  } else if (stageParam === 'monologue') {
-    for (const t of TASK_LIST) completedTasks.add(t.id);
-    parentsState = 'gone';
-    world.setParentsPose({
-      motherX: 0,
-      fatherX: 0,
-      z: 22,
-      yaw: 0,
-      mode: 'idle',
-      visible: false,
-      showBags: true,
-    });
+    return;
+  }
+  if (id === 'monologue') {
+    doneAllParentsGone();
     afterLeaveElapsed = GLITCH_DELAY_SEC + GLITCH_DURATION_SEC + 0.1;
     startPostGlitchMonologue();
-  } else if (stageParam === 'hotbar') {
-    for (const t of TASK_LIST) completedTasks.add(t.id);
-    parentsState = 'gone';
-    world.setParentsPose({ motherX: 0, fatherX: 0, z: 22, yaw: 0, mode: 'idle', visible: false, showBags: false });
-    glitchPhase = 'done';
+    return;
+  }
+  if (id === 'hotbar') {
+    doneAllParentsGone();
     storyStage = 'take_food';
     player.x = 2.65;
     player.z = 2.6;
     player.yaw = -0.35;
     player.pitch = -0.04;
     updateTaskUi();
-  } else if (stageParam === 'evening') {
-    for (const t of TASK_LIST) completedTasks.add(t.id);
-    parentsState = 'gone';
-    world.setParentsPose({ motherX: 0, fatherX: 0, z: 22, yaw: 0, mode: 'idle', visible: false, showBags: false });
-    glitchPhase = 'done';
+    showToast('Checkpoint · Take food from oven');
+    return;
+  }
+  if (id === 'tv_sit') {
+    doneAllParentsGone();
+    hasFood = true;
+    selectedSlot = 1;
+    world.setMicrowaveFoodVisible(false);
+    storyStage = 'tv_sit';
+    player.x = -3.15;
+    player.z = 2.85;
+    player.yaw = 0.52;
+    player.pitch = -0.04;
+    updateTaskUi();
+    showToast('Checkpoint · Turn on TV & sit with food');
+    return;
+  }
+  if (id === 'evening') {
+    doneAllParentsGone();
     hasFood = true;
     selectedSlot = 1;
     tvOn = true;
@@ -1782,27 +2595,80 @@ if (autostart || stageParam) {
     player.yaw = Math.PI;
     player.pitch = -0.02;
     updateTaskUi();
-  } else if (stageParam === 'hotel') {
-    for (const t of TASK_LIST) completedTasks.add(t.id);
-    parentsState = 'gone';
-    world.setParentsPose({ motherX: 0, fatherX: 0, z: 22, yaw: 0, mode: 'idle', visible: false, showBags: false });
-    glitchPhase = 'done';
+    showToast('Checkpoint · Check front door');
+    return;
+  }
+  if (id === 'hotel') {
+    doneAllParentsGone();
     enterHotelScene(0);
-  } else if (stageParam === 'hotel_twitch') {
-    for (const t of TASK_LIST) completedTasks.add(t.id);
-    parentsState = 'gone';
-    world.setParentsPose({ motherX: 0, fatherX: 0, z: 22, yaw: 0, mode: 'idle', visible: false, showBags: false });
-    glitchPhase = 'done';
+    return;
+  }
+  if (id === 'hotel_twitch') {
+    doneAllParentsGone();
     enterHotelScene(4);
-  } else if (stageParam === 'ending') {
-    for (const t of TASK_LIST) completedTasks.add(t.id);
-    parentsState = 'gone';
-    world.setParentsPose({ motherX: 0, fatherX: 0, z: 22, yaw: 0, mode: 'idle', visible: false, showBags: false });
-    glitchPhase = 'done';
+    return;
+  }
+  if (id === 'ending') {
+    doneAllParentsGone();
     hasFood = true;
     selectedSlot = 1;
     enterEndingTvDinner();
+    return;
   }
+  if (id === 'midnight') {
+    doneAllParentsGone();
+    enterMidnightSleep();
+    return;
+  }
+  if (id === 'chapter2') {
+    doneAllParentsGone();
+    applyLightingPreset('midnight');
+    setAllRoomLights(false);
+    world.setDoorImmediate(BASEMENT.doorId, true);
+    openDoorIds.add(BASEMENT.doorId);
+    world.setBasementLightOn(true);
+    storyStage = 'ch2_title';
+    stageTimer = 0;
+    setSleepOverlay(true);
+    setChapterTitle(CHAPTER_2_TITLE);
+    player.x = -3.85;
+    player.z = -2.4;
+    player.y = HOUSE.floorY + EYE_HEIGHT;
+    player.yaw = -Math.PI / 2;
+    player.pitch = -0.02;
+    updateTaskUi();
+    return;
+  }
+  if (id === 'ch2_lights') {
+    doneAllParentsGone();
+    applyLightingPreset('midnight');
+    setAllRoomLights(false);
+    world.setDoorImmediate(BASEMENT.doorId, true);
+    openDoorIds.add(BASEMENT.doorId);
+    world.setBasementLightOn(true);
+    storyStage = 'ch2_lights';
+    player.x = -3.2;
+    player.z = -2.4;
+    player.y = HOUSE.floorY + EYE_HEIGHT;
+    player.yaw = -Math.PI / 2;
+    player.pitch = -0.02;
+    updateTaskUi();
+    showToast('Checkpoint · Turn on house lights');
+    return;
+  }
+  if (id === 'basement_open') {
+    doneAllParentsGone();
+    enterChapter2BasementDiscovery();
+  }
+}
+
+const params = new URLSearchParams(window.location.search);
+const autostart = params.get('autostart') === '1';
+const stageParam = params.get('stage');
+resetRun();
+refreshMenuSaveUi();
+if (autostart || stageParam) {
+  loadCheckpoint(stageParam || 'start');
 } else {
   setBodyState('title');
   updateTitleFlyover(0);

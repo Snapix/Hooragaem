@@ -30,6 +30,19 @@ import {
   shouldCullByDistance,
   getZoneName,
   formatClock,
+  BASEMENT,
+  LIGHT_SWITCHES,
+  STATIC_COLLIDERS,
+  CHAPTER_2_TITLE,
+  CH2_KNOCK_DIALOGUE,
+  BASEMENT_OPEN_DIALOGUE,
+  CHAPTERS,
+  CHECKPOINTS,
+  areAllHouseLightsOff,
+  countHouseLightsOff,
+  hasEnoughCh2LightsOn,
+  isInBasementStairwell,
+  isSteppedIntoBasement,
 } from './worldLogic';
 
 const approx = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-6, `expected ${a} ≈ ${b}`);
@@ -133,11 +146,12 @@ test('outdoor generator detects nearby player and blocks walking through its bod
   assert.ok(blocked.x > g.x + 0.65, `expected generator collision block, got ${blocked.x}`);
 });
 
-test('parents dialogue matches exact 7-line sequence and walk path exits front door', () => {
+test('parents dialogue matches polished 7-line sequence and walk path exits front door', () => {
   assert.equal(PARENT_DIALOGUE.length, 7);
-  assert.equal(PARENT_DIALOGUE[0].speaker, 'Mother');
-  assert.equal(PARENT_DIALOGUE[5].speaker, 'Mother & Father');
-  assert.equal(PARENT_DIALOGUE[5].text, 'sureeeee');
+  assert.equal(PARENT_DIALOGUE[0].speaker, 'Mom');
+  assert.equal(PARENT_DIALOGUE[1].speaker, 'Dad');
+  assert.equal(PARENT_DIALOGUE[5].speaker, 'Mom & Dad');
+  assert.equal(PARENT_DIALOGUE[5].text, 'Sure...');
   assert.equal(PARENT_DIALOGUE[6].speaker, 'You');
 
   const start = stepParentsWalk(0, 0);
@@ -201,15 +215,11 @@ test('post-leave glitch waits 5s, holds colliding state for 10s with 1Hz ticks, 
   assert.equal(done.shakeStrength, 0);
 
   assert.equal(POST_GLITCH_DIALOGUE.length, 6);
-  assert.equal(POST_GLITCH_DIALOGUE[0].text, 'wtf was that??!!!');
-  assert.equal(POST_GLITCH_DIALOGUE[1].text, 'i saw my whole house colliding !');
-  assert.equal(POST_GLITCH_DIALOGUE[2].text, 'was that a seizure dream?');
-  assert.equal(POST_GLITCH_DIALOGUE[3].text, 'i do have seizure sometimes it may ocur');
-  assert.equal(
-    POST_GLITCH_DIALOGUE[4].text,
-    'OR AM I IN A GAME ACTING AS A MAIN CHARATER AND A USER IS CONTROLLING ME TO FACE WEIRD HORROR CHALLENGES?'
-  );
-  assert.equal(POST_GLITCH_DIALOGUE[5].text, 'nah im overthinking imma go eat the heated food');
+  assert.equal(POST_GLITCH_DIALOGUE[0].speaker, 'You');
+  assert.ok(POST_GLITCH_DIALOGUE[0].text.includes('What the hell'));
+  assert.ok(POST_GLITCH_DIALOGUE[1].text.includes('entire house'));
+  assert.ok(POST_GLITCH_DIALOGUE[4].text.includes('trapped inside a game'));
+  assert.ok(POST_GLITCH_DIALOGUE[5].text.includes('overthinking'));
 });
 
 test('getActiveTask hides finished tasks and reveals the next one until all are complete', () => {
@@ -232,28 +242,85 @@ test('camera culling helpers detect house interior bounds and sphere-distance cu
   assert.equal(shouldCullByDistance(0, 0, 45, 0, 2, 30), true);
 });
 
-test('post-glitch story objectives and hotel cutscene lines match verbatim brief', () => {
+test('post-glitch story objectives and hotel cutscene lines match polished script', () => {
   assert.equal(getStoryObjective('take_food')?.label, 'Take out food from oven');
   assert.equal(getStoryObjective('tv_sit', { tvOn: false })?.label, 'Turn on TV & sit with food');
   assert.equal(getStoryObjective('tv_sit', { tvOn: true })?.label, 'Sit on sofa with food');
   assert.equal(getStoryObjective('check_door')?.label, 'Check front door');
   assert.equal(getStoryObjective('ending'), null);
 
-  assert.equal(KNOCK_WAKE_DIALOGUE[0].text, 'whod be at the door ? i live in a hill crator (sigh)');
-  assert.equal(DOOR_CHECK_DIALOGUE[0].text, 'heyo who is there ? dont play with me gang .....');
-  assert.equal(DOOR_CHECK_DIALOGUE[1].text, 'ok its time to have dinner and sleep');
+  assert.equal(KNOCK_WAKE_DIALOGUE[0].speaker, '???');
+  assert.equal(KNOCK_WAKE_DIALOGUE[1].speaker, 'You');
+  assert.ok(DOOR_CHECK_DIALOGUE[0].text.includes("who's out there"));
+  assert.ok(DOOR_CHECK_DIALOGUE[1].text.includes('eat dinner'));
 
   assert.equal(HOTEL_DIALOGUE.length, 9);
-  assert.equal(HOTEL_DIALOGUE[0].text, 'we finally left that place huh?');
+  assert.equal(HOTEL_DIALOGUE[0].speaker, 'Mom');
   assert.equal(HOTEL_DIALOGUE[4].twitch, true);
-  assert.equal(HOTEL_DIALOGUE[4].text, 'dont ! say that WORD ! , BUT YEA');
-  assert.equal(HOTEL_DIALOGUE[6].text, 'we abandand him');
-  assert.equal(
-    HOTEL_DIALOGUE[7].text,
-    'the guy told us the EnTitY need a scarifice and a snack to stisfys its needs'
-  );
-  assert.equal(
-    HOTEL_DIALOGUE[8].text,
-    'we still have Our doughter in uk ,so we still haave a happy family'
-  );
+  assert.ok(HOTEL_DIALOGUE[4].text.includes("Don't say that word"));
+  assert.ok(HOTEL_DIALOGUE[6].text.includes('abandoned him'));
+  assert.ok(HOTEL_DIALOGUE[7].text.includes('sacrifice'));
+  assert.ok(HOTEL_DIALOGUE[8].text.includes('daughter in the UK'));
 });
+
+test('basement door blocks when closed, opens into stairwell descending below house floor, and triggers step-in', () => {
+  const closed = new Set<string>();
+  const hitClosed = resolvePlayerMove(0.8, -0.8, 2.4, -0.8, closed);
+  assert.ok(hitClosed.x < 1.35, `expected closed basement door block, got ${hitClosed.x}`);
+
+  const openBasement = new Set<string>(['basement']);
+  const walkedIn = resolvePlayerMove(0.8, -0.8, 2.4, -0.8, openBasement);
+  approx(walkedIn.x, 2.4);
+  assert.equal(isInBasementStairwell(walkedIn.x, walkedIn.z), true);
+  assert.equal(isSteppedIntoBasement(walkedIn.x, walkedIn.z), true);
+  assert.equal(getZoneName(walkedIn.x, walkedIn.z), 'Basement');
+  const stepY = walkableFloorY(walkedIn.x, walkedIn.z);
+  assert.ok(stepY < HOUSE.floorY - 0.5 && stepY > BASEMENT.floorY, `expected mid-stair Y, got ${stepY}`);
+});
+
+test('light switches track midnight lights-off sleep gate and Chapter 2 wake-up lights & dialogue', () => {
+  const lights: Record<string, boolean> = {};
+  for (const sw of LIGHT_SWITCHES) lights[sw.id] = true;
+  assert.equal(countHouseLightsOff(lights), 0);
+  assert.equal(areAllHouseLightsOff(lights), false);
+  assert.equal(getStoryObjective('midnight_sleep', { houseLights: lights })?.label, 'Go to sleep');
+
+  for (const sw of LIGHT_SWITCHES) lights[sw.id] = false;
+  assert.equal(countHouseLightsOff(lights), LIGHT_SWITCHES.length);
+  assert.equal(areAllHouseLightsOff(lights), true);
+  assert.equal(hasEnoughCh2LightsOn(lights), false);
+
+  lights.hallway = true;
+  assert.equal(hasEnoughCh2LightsOn(lights), true);
+  assert.equal(getStoryObjective('enter_basement')?.label, 'Enter the basement');
+
+  assert.equal(CHAPTER_2_TITLE, 'Chapter 2 : The Basement');
+  assert.equal(CH2_KNOCK_DIALOGUE[0].speaker, '???');
+  assert.equal(BASEMENT_OPEN_DIALOGUE.length, 3);
+  assert.ok(BASEMENT_OPEN_DIALOGUE[0].text.includes('closed it'));
+  assert.ok(BASEMENT_OPEN_DIALOGUE[1].text.includes('basement'));
+  assert.ok(BASEMENT_OPEN_DIALOGUE[2].text.includes("isn't real"));
+
+  // Every light switch (including bathroom) must sit outside solid interior wall colliders
+  for (const sw of LIGHT_SWITCHES) {
+    const buried = STATIC_COLLIDERS.some(
+      (r) => sw.x > r.minX && sw.x < r.maxX && sw.z > r.minZ && sw.z < r.maxZ
+    );
+    assert.equal(buried, false, `light switch ${sw.id} is buried inside a wall at (${sw.x}, ${sw.z})`);
+  }
+  const bathSwitch = LIGHT_SWITCHES.find((s) => s.id === 'bathroom');
+  assert.ok(bathSwitch, 'bathroom light switch must exist');
+  assert.equal(getZoneName(bathSwitch.x, bathSwitch.z), 'Bathroom');
+
+  // Chapters & dev checkpoints exist and link properly
+  assert.equal(CHAPTERS.length, 2);
+  assert.ok(CHECKPOINTS.length >= 12);
+  for (const ch of CHAPTERS) {
+    assert.ok(CHECKPOINTS.some((cp) => cp.id === ch.checkpointId));
+  }
+
+  const walkToLivingSwitch = resolvePlayerMove(-2.75, 3.15, -2.05, 1.65, new Set());
+  approx(walkToLivingSwitch.x, -2.05);
+  approx(walkToLivingSwitch.z, 1.65);
+});
+

@@ -2,13 +2,15 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#b5cad4" />
-  <meta name="description" content="Hooragaem — a quiet low-poly cottage and calm garden to wander." />
-  <title>HOORAGAEM — A Quiet Day</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <meta name="description" content="UnInvited — a first-person psychological horror experience." />
+  <meta property="og:title" content="UnInvited" />
+  <meta property="og:description" content="UnInvited — a first-person psychological horror experience." />
+  <title>UnInvited</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Oswald:wght@500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=DM+Mono:wght@400;500&family=Oswald:wght@500;600;700&display=swap" rel="stylesheet">
 </head>
 <body data-state="title">
   <div id="game" data-testid="game-canvas-mount"></div>
@@ -18,38 +20,39 @@
     <div class="glitch-band glitch-band-b"></div>
     <div class="glitch-band glitch-band-c"></div>
   </div>
-  <div id="sleep-overlay" class="sleep-overlay hidden" aria-hidden="true"></div>
-
-  <!-- Title Screen Overlay (Live 3D Cottage Flyover Behind) -->
-  <section id="intro" class="title-screen" aria-label="Title screen">
-    <div class="title-panel">
-      <svg class="title-emblem" viewBox="0 0 436 116" width="396" height="106" role="img" aria-label="Hooragaem">
-        <!-- Low-poly cottage icon mark -->
-        <g transform="translate(6, 16)">
-          <polygon points="36,2 2,34 70,34" fill="#a65f4d" stroke="#2c382f" stroke-width="3" stroke-linejoin="round"/>
-          <polygon points="36,2 70,34 52,34" fill="#884c3d"/>
-          <rect x="10" y="34" width="52" height="38" fill="#e0d9c8" stroke="#2c382f" stroke-width="3" stroke-linejoin="round"/>
-          <rect x="30" y="48" width="12" height="24" fill="#425f73" stroke="#2c382f" stroke-width="2.5"/>
-          <rect x="16" y="43" width="9" height="9" fill="#94b5c4" stroke="#2c382f" stroke-width="2"/>
-          <rect x="47" y="43" width="9" height="9" fill="#94b5c4" stroke="#2c382f" stroke-width="2"/>
-          <polygon points="56,6 64,6 64,22 56,16" fill="#8b5344" stroke="#2c382f" stroke-width="2.5" stroke-linejoin="round"/>
-        </g>
-        <!-- Bold display wordmark -->
-        <text x="90" y="67" font-family="Oswald, sans-serif" font-weight="700" font-size="54" letter-spacing="1.5" fill="#2c382f" stroke="#f0ebe0" stroke-width="6" paint-order="stroke fill">HOORAGAEM</text>
-        <text x="92" y="94" font-family="DM Mono, monospace" font-weight="500" font-size="13" letter-spacing="3.2" fill="#4c5c4e">THE QUIET COTTAGE</text>
-      </svg>
-
-      <p class="title-sub">A calm low-poly cottage, a lily pond, and a garden to wander at your own pace.</p>
-
-      <div class="title-actions">
-        <button id="start" type="button" class="btn-primary" data-start="true">Enter House</button>
+  <div id="sleep-overlay" class="sleep-overlay hidden" aria-hidden="true">
+    <div id="chapter-title" class="chapter-title hidden"></div>
+    <div id="ch2-end-card" class="ch2-end-card hidden" aria-live="polite">
+      <div class="ch2-end-kicker">End of Chapter 2</div>
+      <div class="ch2-end-sub">To be continued...</div>
+      <div class="ch2-end-actions">
+        <button id="btn-end-chapters" type="button" class="menu-btn">Chapters</button>
+        <button id="btn-end-menu" type="button" class="menu-btn subtle">Main Menu</button>
       </div>
     </div>
+  </div>
 
-    <div class="title-hint">WASD / Arrows Move &nbsp;·&nbsp; Mouse or Drag Look &nbsp;·&nbsp; E Interact &nbsp;·&nbsp; F Light &nbsp;·&nbsp; Esc Pause</div>
+  <!-- Pure Black Retro Horror Main Menu -->
+  <section id="intro" class="title-screen" aria-label="Main menu">
+    <div class="menu-scanlines" aria-hidden="true"></div>
+    <div class="menu-vignette" aria-hidden="true"></div>
+
+    <div class="title-panel">
+      <h1 class="title-wordmark">UnInvited</h1>
+      <p id="menu-save-note" class="title-save-note"></p>
+
+      <nav class="menu-actions" aria-label="Main menu actions">
+        <button id="start" type="button" class="menu-btn primary" data-start="true">Start Game</button>
+        <button id="btn-continue" type="button" class="menu-btn" disabled>Continue</button>
+        <button id="btn-chapters" type="button" class="menu-btn">Chapters</button>
+        <button id="btn-menu-restart" type="button" class="menu-btn subtle">Restart</button>
+      </nav>
+    </div>
+
+    <div id="title-hint" class="title-hint">WASD Move &nbsp;·&nbsp; Mouse Look &nbsp;·&nbsp; E Interact &nbsp;·&nbsp; F Lantern &nbsp;·&nbsp; Esc Pause</div>
   </section>
 
-  <!-- Playing HUD -->
+  <!-- Playing HUD (Semi-transparent Retro Horror UI) -->
   <div id="hud" class="hud hidden" aria-hidden="false">
     <div class="hud-top">
       <div class="hud-left-col">
@@ -61,7 +64,7 @@
 
         <aside id="task-panel" class="task-panel" aria-label="Current task">
           <div class="task-head">
-            <span class="task-title">Task</span>
+            <span class="task-title">Objective</span>
             <span id="task-progress" class="task-progress">1/4</span>
           </div>
           <div class="task-item">
@@ -74,23 +77,24 @@
 
       <div class="hud-right">
         <div class="hud-utils">
-          <button id="btn-skip-tasks" type="button" class="btn-skip-top" tabindex="-1" data-testid="skip-tutorial" title="Skip tutorial tasks">Skip Tasks</button>
+          <button id="btn-dev-cp" type="button" class="btn-skip-top" tabindex="-1" data-testid="dev-checkpoints" title="Dev Checkpoints">CP</button>
+          <button id="btn-skip-tasks" type="button" class="btn-skip-top" tabindex="-1" data-testid="skip-tutorial" title="Skip tutorial tasks">Skip</button>
           <button id="btn-mute" type="button" class="icon-btn" tabindex="-1" title="Mute audio (M)" aria-label="Mute audio">
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-              <path d="M11 5L6 9H3v6h3l5 4V5z" fill="#2c382f"/>
-              <path id="mute-waves" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" stroke="#2c382f" stroke-width="2" fill="none" stroke-linecap="round"/>
-              <path id="mute-slash" class="hidden" d="M16 9l6 6M22 9l-6 6" stroke="#a65f4d" stroke-width="2.2" stroke-linecap="round"/>
+              <path d="M11 5L6 9H3v6h3l5 4V5z" fill="currentColor"/>
+              <path id="mute-waves" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/>
+              <path id="mute-slash" class="hidden" d="M16 9l6 6M22 9l-6 6" stroke="#b84a4c" stroke-width="2.2" stroke-linecap="round"/>
             </svg>
           </button>
           <button id="btn-pause" type="button" class="icon-btn" tabindex="-1" title="Pause (P)" aria-label="Pause game">
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-              <rect x="6" y="5" width="4" height="14" rx="1" fill="#2c382f"/>
-              <rect x="14" y="5" width="4" height="14" rx="1" fill="#2c382f"/>
+              <rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor"/>
+              <rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor"/>
             </svg>
           </button>
-          <button id="btn-restart" type="button" class="icon-btn" tabindex="-1" title="Restart (R)" aria-label="Reset position">
+          <button id="btn-restart" type="button" class="icon-btn" tabindex="-1" title="Restart (R)" aria-label="Restart">
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-              <path d="M4 12a8 8 0 1 1 2.3 5.7M4 12V7m0 5h5" stroke="#2c382f" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M4 12a8 8 0 1 1 2.3 5.7M4 12V7m0 5h5" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
           </button>
         </div>
@@ -98,34 +102,46 @@
     </div>
 
     <div id="crosshair" aria-hidden="true"></div>
-    <div id="prompt" class="hud-prompt" aria-live="polite"></div>
+    <button id="prompt" type="button" class="hud-prompt" aria-live="polite"></button>
+
+    <!-- Mobile Touch Controls (auto-shown on touch / narrow screens) -->
+    <div id="touch-controls" class="touch-controls hidden" aria-label="Touch controls">
+      <div id="touch-move-pad" class="touch-stick" role="application" aria-label="Move joystick">
+        <div class="touch-stick-ring"></div>
+        <div id="touch-move-knob" class="touch-stick-knob"></div>
+        <span class="touch-stick-label" aria-hidden="true">Move</span>
+      </div>
+      <button id="btn-touch-use" type="button" class="touch-use-btn" aria-label="Interact">
+        <span id="touch-use-label">Use</span>
+      </button>
+    </div>
 
     <!-- Bottom Hotbar: 3 Item Slots + INV Button -->
     <div id="hotbar" class="hotbar" data-testid="hotbar" aria-label="Item hotbar">
       <button id="slot-1" type="button" class="hotbar-slot empty" data-slot="1" title="Heated Food (1)">
         <span class="slot-num">1</span>
         <svg class="slot-icon" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-          <path d="M4 11h16v2a6 6 0 0 1-6 6h-4a6 6 0 0 1-6-6v-2z" fill="#c9755a" stroke="#2c382f" stroke-width="1.8" stroke-linejoin="round"/>
-          <path d="M6 11a6 4 0 0 1 12 0" fill="#e6cfa3" stroke="#2c382f" stroke-width="1.6"/>
-          <path d="M9 7c0-1 .7-1.5.7-2.5M12.5 7c0-1 .7-1.5.7-2.5M15.8 7c0-1 .7-1.5.7-2.5" stroke="#586659" stroke-width="1.5" fill="none" stroke-linecap="round"/>
+          <path d="M4 11h16v2a6 6 0 0 1-6 6h-4a6 6 0 0 1-6-6v-2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+          <path d="M6 11a6 4 0 0 1 12 0" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M9 7c0-1 .7-1.5.7-2.5M12.5 7c0-1 .7-1.5.7-2.5M15.8 7c0-1 .7-1.5.7-2.5" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round"/>
         </svg>
         <span class="slot-label">Empty</span>
       </button>
       <button id="slot-2" type="button" class="hotbar-slot" data-slot="2" title="Flashlight (2 / F)">
         <span class="slot-num">2</span>
         <svg class="slot-icon" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-          <path d="M7 9l4-4h2l4 4v2H7V9z" fill="#cfac57" stroke="#2c382f" stroke-width="1.8" stroke-linejoin="round"/>
-          <rect x="9" y="11" width="6" height="9" rx="1.5" fill="#4c6b80" stroke="#2c382f" stroke-width="1.8"/>
-          <circle cx="12" cy="14.5" r="1.2" fill="#f0ebe0"/>
+          <path d="M7 9l4-4h2l4 4v2H7V9z" fill="currentColor" fill-opacity="0.35" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+          <rect x="9" y="11" width="6" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/>
+          <circle cx="12" cy="14.5" r="1.2" fill="currentColor"/>
         </svg>
         <span class="slot-label">Light</span>
       </button>
       <button id="slot-3" type="button" class="hotbar-slot" data-slot="3" title="House Key (3)">
         <span class="slot-num">3</span>
         <svg class="slot-icon" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-          <circle cx="8.5" cy="12" r="4.2" fill="#cfac57" stroke="#2c382f" stroke-width="1.8"/>
-          <circle cx="8.5" cy="12" r="1.4" fill="#f0ebe0"/>
-          <path d="M12.7 12h7.3v2.6h-2.1v-1.2h-1.8v1.2h-1.8V12z" fill="#cfac57" stroke="#2c382f" stroke-width="1.6" stroke-linejoin="round"/>
+          <circle cx="8.5" cy="12" r="4.2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+          <circle cx="8.5" cy="12" r="1.2" fill="currentColor"/>
+          <path d="M12.7 12h7.3v2.6h-2.1v-1.2h-1.8v1.2h-1.8V12z" fill="currentColor" fill-opacity="0.35" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
         </svg>
         <span class="slot-label">Key</span>
       </button>
@@ -135,11 +151,11 @@
     </div>
   </div>
 
-  <!-- Pause Modal -->
+  <!-- Pause Modal (Dark Semi-Transparent Retro UI) -->
   <section id="pause" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pause-title">
     <div class="modal-card">
       <div class="modal-kicker">Paused</div>
-      <h2 id="pause-title">Take a Break</h2>
+      <h2 id="pause-title">UnInvited</h2>
       <div class="stat-row">
         <div class="stat-box">
           <span class="stat-val" id="pause-tasks">0/4</span>
@@ -156,27 +172,43 @@
       </div>
       <div class="modal-actions">
         <button id="resume" type="button" class="btn-primary">Resume</button>
-        <button id="pause-restart" type="button" class="btn-secondary">Reset</button>
-        <button id="pause-title-btn" type="button" class="btn-ghost">Title</button>
+        <button id="pause-chapters-btn" type="button" class="btn-secondary">Checkpoints</button>
+        <button id="pause-restart" type="button" class="btn-secondary">Restart</button>
+        <button id="pause-title-btn" type="button" class="btn-ghost">Main Menu</button>
       </div>
     </div>
   </section>
 
-  <section id="dialogue" class="dialogue-box hidden" role="dialog" aria-modal="false" aria-label="Conversation">
-    <div class="dialogue-head">
-      <span id="dialogue-speaker" class="dialogue-speaker">Mother</span>
-      <span id="dialogue-step" class="dialogue-step">1/7</span>
-    </div>
-    <p id="dialogue-text" class="dialogue-text"></p>
-    <div class="dialogue-actions">
-      <button id="dialogue-next" type="button" class="btn-dialogue">Next <kbd>E</kbd></button>
+  <!-- Chapters & Dev Checkpoints Modal -->
+  <section id="chapters-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="chapters-title">
+    <div class="modal-card chapters-card">
+      <div class="modal-kicker">Select</div>
+      <h2 id="chapters-title">Chapters</h2>
+      <div id="chapter-list" class="chapter-list"></div>
+
+      <div class="checkpoint-head">Dev Checkpoints</div>
+      <div id="checkpoint-list" class="checkpoint-list"></div>
+
+      <div class="modal-actions">
+        <button id="btn-chapters-close" type="button" class="btn-ghost">Close</button>
+      </div>
     </div>
   </section>
 
+  <!-- Boxless Retro Horror Typewriter Subtitles (no background box!) -->
+  <div id="dialogue" class="dialogue-subtitle hidden" role="dialog" aria-modal="false" aria-label="Dialogue" data-testid="dialogue-subtitle">
+    <p class="dialogue-line">
+      <span id="dialogue-speaker" class="dialogue-speaker">Mom:</span>
+      <span id="dialogue-text" class="dialogue-text"></span><span id="dialogue-cursor" class="dialogue-cursor" aria-hidden="true">_</span>
+    </p>
+    <div id="dialogue-next-hint" class="dialogue-hint hidden">Tap or press E</div>
+  </div>
+
+  <!-- Inventory Modal -->
   <section id="inventory-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="inv-title">
     <div class="modal-card inv-card">
-      <div class="modal-kicker">Bag</div>
-      <h2 id="inv-title">Inventory</h2>
+      <div class="modal-kicker">Inventory</div>
+      <h2 id="inv-title">Items</h2>
       <div id="inv-list" class="inv-list"></div>
       <div class="modal-actions">
         <button id="btn-inv-close" type="button" class="btn-primary">Close</button>

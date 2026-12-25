@@ -1,6 +1,9 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import {
   HOUSE,
+  BASEMENT,
+  LIGHT_SWITCHES,
   POND,
   INITIAL_DOORS,
   INTERACT_TARGETS,
@@ -12,6 +15,110 @@ import {
   walkableFloorY,
   groundHeightAt,
 } from './worldLogic.js';
+
+const texLoader = new THREE.TextureLoader();
+const gltfLoader = new GLTFLoader();
+
+function loadTileTexture(path, repeatX = 2, repeatY = 2, isColor = true) {
+  const tex = texLoader.load(path);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function createPlaqueTexture(text, bgColor = '#3a2d24', fgColor = '#e8dfd0', borderColor = '#bda057') {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 96;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = bgColor;
+  ctx.fillRect(0, 0, 256, 96);
+  ctx.strokeStyle = borderColor;
+  ctx.lineWidth = 8;
+  ctx.strokeRect(8, 8, 240, 80);
+  ctx.fillStyle = fgColor;
+  ctx.font = 'bold 34px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 128, 50);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createPortraitDecalTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 192;
+  const ctx = canvas.getContext('2d');
+  const grad = ctx.createLinearGradient(0, 0, 0, 192);
+  grad.addColorStop(0, '#9cb8c7');
+  grad.addColorStop(0.62, '#d8d4be');
+  grad.addColorStop(1, '#5d7a56');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 192);
+  // Distant hills & warm cottage silhouette
+  ctx.fillStyle = '#4e694a';
+  ctx.beginPath();
+  ctx.moveTo(0, 145);
+  ctx.lineTo(75, 95);
+  ctx.lineTo(155, 130);
+  ctx.lineTo(220, 88);
+  ctx.lineTo(256, 125);
+  ctx.lineTo(256, 192);
+  ctx.lineTo(0, 192);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#e0d9c8';
+  ctx.fillRect(104, 118, 44, 30);
+  ctx.fillStyle = '#a65f4d';
+  ctx.beginPath();
+  ctx.moveTo(96, 118);
+  ctx.lineTo(126, 94);
+  ctx.lineTo(156, 118);
+  ctx.closePath();
+  ctx.fill();
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function loadPolyHavenProp(url, { parent, x = 0, y = 0, z = 0, rotY = 0, targetHeight = 0.8, castShadow = true }) {
+  const anchor = new THREE.Group();
+  anchor.position.set(x, y, z);
+  anchor.rotation.y = rotY;
+  parent.add(anchor);
+
+  gltfLoader.load(
+    url,
+    (gltf) => {
+      const model = gltf.scene;
+      model.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(model);
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      box.getSize(size);
+      box.getCenter(center);
+      const scale = targetHeight / Math.max(0.01, size.y);
+      model.scale.setScalar(scale);
+      model.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
+      model.traverse((child) => {
+        if (child.isMesh) {
+          child.castShadow = castShadow;
+          child.receiveShadow = true;
+          child.frustumCulled = true;
+        }
+      });
+      anchor.add(model);
+    },
+    undefined,
+    () => {}
+  );
+  return anchor;
+}
 
 // Simple deterministic pseudo-random generator for reproducible garden layouts.
 function mulberry32(seed) {
@@ -155,6 +262,8 @@ function makeLowPolyParent({
   blushMat,
   hairMat,
   eyeMat,
+  scleraMat,
+  irisMat,
   topMat,
   accentMat,
   innerMat,
@@ -170,25 +279,33 @@ function makeLowPolyParent({
   const root = new THREE.Group();
   const s = heightScale;
 
+  // Subtle grounded contact shadow disc beneath feet (helps visually anchor them indoors & in hotel)
+  const contactShadow = new THREE.Mesh(
+    new THREE.CircleGeometry(0.32, 16),
+    new THREE.MeshBasicMaterial({ color: 0x161a18, transparent: true, opacity: 0.26, depthWrite: false })
+  );
+  contactShadow.rotation.x = -Math.PI / 2;
+  contactShadow.position.y = 0.012;
+  root.add(contactShadow);
+
   // --- Sculpted articulated legs with knee bend for natural seated & walking poses ---
   const buildLeg = (xSign) => {
     const leg = new THREE.Group();
-    leg.position.set(xSign * 0.105, 0.78 * s, 0);
+    leg.position.set(xSign * 0.102, 0.78 * s, 0);
     // Thigh segment
-    addCyl(leg, 0, -0.15 * s, 0, 0.072, 0.062, 0.32 * s, 8, pantsMat);
+    addCyl(leg, 0, -0.15 * s, 0, 0.074, 0.06, 0.32 * s, 10, pantsMat);
     const knee = new THREE.Group();
     knee.position.set(0, -0.3 * s, 0);
-    // Rounded knee cap closing bend cleanly when seated
-    addIco(knee, 0, 0, 0, 0.06, 1, pantsMat, 0.96, 0.95, 0.98);
+    addIco(knee, 0, 0, 0, 0.058, 1, pantsMat, 0.96, 0.95, 0.98);
     // Calf segment
-    addCyl(knee, 0, -0.21 * s, 0, 0.061, 0.05, 0.43 * s, 8, pantsMat);
-    // Rolled cuff
-    addCyl(knee, 0, -0.4 * s, 0, 0.056, 0.056, 0.055 * s, 8, innerMat, { cast: false });
-    // Sculpted low-poly shoe/boot (sole sits cleanly at y=0 standing)
+    addCyl(knee, 0, -0.21 * s, 0, 0.06, 0.048, 0.43 * s, 10, pantsMat);
+    // Tailored hem cuff
+    addCyl(knee, 0, -0.4 * s, 0, 0.054, 0.055, 0.05 * s, 10, innerMat, { cast: false });
+    // Sculpted shoe/boot with rounded toe box + heel + stitched sole
     const footY = -0.44 * s;
-    addCyl(knee, 0, footY, 0.01, 0.06, 0.062, 0.09, 7, shoeMat);
-    addIco(knee, 0, footY - 0.005, 0.08, 0.056, 0, shoeMat, 0.95, 0.68, 1.35);
-    addBox(knee, 0, -0.47 * s, 0.045, 0.11, 0.025, 0.21, trimMat, { cast: false }); // sole
+    addCyl(knee, 0, footY, 0.012, 0.056, 0.06, 0.088, 9, shoeMat);
+    addIco(knee, 0, footY - 0.006, 0.082, 0.054, 1, shoeMat, 0.92, 0.62, 1.38);
+    addBox(knee, 0, -0.47 * s, 0.045, 0.108, 0.024, 0.21, trimMat, { cast: false });
     leg.add(knee);
     return { leg, knee };
   };
@@ -201,190 +318,188 @@ function makeLowPolyParent({
   root.add(leftLeg, rightLeg);
 
   let skirt = null;
-  // --- Sculpted torso / coat / skirt with soft sloped shoulders ---
+  // --- Sculpted torso / tailored outerwear ---
   if (style === 'mother') {
-    // Cozy flared midi coat/skirt hem
-    skirt = addCyl(root, 0, 0.72 * s, 0, 0.168, 0.242, 0.42 * s, 10, pantsMat);
-    skirt.scale.set(1.12, 1, 0.85);
-    // Tapered cardigan waist -> chest
-    const torso = addCyl(root, 0, 1.07 * s, 0, 0.18, 0.152, 0.46 * s, 10, topMat);
-    torso.scale.set(1.1, 1, 0.78);
-    // Soft sloped shoulder yoke bridging torso to collar
-    addIco(root, 0, 1.275 * s, 0, 0.165, 1, topMat, 1.24, 0.42, 0.8);
-    // Tailored front blouse panel (tapered inside cardigan edges above waist)
-    addCyl(root, 0, 1.15 * s, 0.088, 0.056, 0.022, 0.24 * s, 6, innerMat, { cast: false });
-    // Center cardigan placket + aligned brass buttons cleanly above the skirt
-    addBox(root, 0, 0.99 * s, 0.132, 0.022, 0.18 * s, 0.016, topMat, { cast: false });
+    // Soft flared midi skirt with subtle waist pleats
+    skirt = addCyl(root, 0, 0.72 * s, 0, 0.158, 0.246, 0.43 * s, 12, pantsMat);
+    skirt.scale.set(1.12, 1, 0.86);
+    // Contoured cardigan torso + belt sash
+    const torso = addCyl(root, 0, 1.075 * s, 0, 0.178, 0.146, 0.46 * s, 12, topMat);
+    torso.scale.set(1.12, 1, 0.78);
+    const waistSash = addCyl(root, 0, 0.875 * s, 0, 0.154, 0.16, 0.055 * s, 12, accentMat);
+    waistSash.scale.set(1.12, 1, 0.82);
+    // Soft shoulder yoke
+    addIco(root, 0, 1.28 * s, 0, 0.162, 1, topMat, 1.26, 0.4, 0.78);
+    // Front V-blouse & delicate gold necklace pendant
+    addCyl(root, 0, 1.16 * s, 0.088, 0.056, 0.02, 0.23 * s, 8, innerMat, { cast: false });
+    addBox(root, 0, 1.0 * s, 0.132, 0.022, 0.18 * s, 0.016, topMat, { cast: false });
     for (const by of [0.97, 1.055, 1.14]) {
-      addIco(root, 0.032, by * s, 0.139, 0.014, 0, brassMat);
+      addIco(root, 0.032, by * s, 0.139, 0.013, 0, brassMat);
     }
-    // Draped knit scarf around collar
-    const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.04, 7, 10), accentMat);
+    const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.102, 0.036, 8, 12), accentMat);
     scarf.rotation.x = Math.PI / 2;
     scarf.position.set(0, 1.325 * s, 0.008);
     scarf.scale.set(1.06, 0.92, 0.88);
     root.add(scarf);
-    // Soft tucked knit scarf loop/tail hugging the upper chest
-    const scarfTail = addCyl(root, 0.068, 1.21 * s, 0.128, 0.028, 0.034, 0.16 * s, 7, accentMat, {
-      rz: 0.14,
-      rx: -0.12,
+    const scarfTail = addCyl(root, 0.042, 1.245 * s, 0.118, 0.022, 0.026, 0.11 * s, 8, accentMat, {
+      rz: 0.08,
+      rx: -0.06,
       cast: false,
     });
-    scarfTail.scale.set(1.25, 1, 0.65);
-    addIco(root, 0.078, 1.135 * s, 0.136, 0.028, 0, accentMat, 1.2, 0.45, 0.65);
+    scarfTail.scale.set(1.12, 1, 0.55);
   } else {
     // Waist belt with brass buckle
-    const belt = addCyl(root, 0, 0.82 * s, 0, 0.172, 0.175, 0.06 * s, 10, trimMat);
+    const belt = addCyl(root, 0, 0.82 * s, 0, 0.172, 0.175, 0.06 * s, 12, trimMat);
     belt.scale.set(1.12, 1, 0.82);
     addBox(root, 0, 0.82 * s, 0.146, 0.056, 0.048, 0.018, brassMat, { cast: false });
-    // Tapered chore jacket torso
-    const torso = addCyl(root, 0, 1.075 * s, 0, 0.205, 0.17, 0.47 * s, 10, topMat);
-    torso.scale.set(1.13, 1, 0.82);
-    // Soft sloped shoulder yoke bridging torso to collar
-    addIco(root, 0, 1.29 * s, 0, 0.185, 1, topMat, 1.24, 0.42, 0.82);
-    // Neat shirt collar V at top of jacket (not a long white strip!)
-    addCyl(root, 0, 1.24 * s, 0.105, 0.068, 0.018, 0.16 * s, 6, innerMat, { cast: false });
-    // Crisp angled jacket lapels framing the V
-    addBox(root, -0.056, 1.26 * s, 0.134, 0.048, 0.13 * s, 0.024, accentMat, {
-      rz: 0.36,
-      cast: false,
-    });
-    addBox(root, 0.056, 1.26 * s, 0.134, 0.048, 0.13 * s, 0.024, accentMat, {
-      rz: -0.36,
-      cast: false,
-    });
-    // Subtle center jacket seam + chest pocket with flap
+    // Tapered tailored overshirt / coat
+    const torso = addCyl(root, 0, 1.075 * s, 0, 0.205, 0.17, 0.47 * s, 12, topMat);
+    torso.scale.set(1.14, 1, 0.82);
+    addIco(root, 0, 1.29 * s, 0, 0.184, 1, topMat, 1.26, 0.42, 0.82);
+    // Crisp collar V + structured lapels
+    addCyl(root, 0, 1.245 * s, 0.104, 0.068, 0.018, 0.15 * s, 8, innerMat, { cast: false });
+    addBox(root, -0.056, 1.26 * s, 0.134, 0.048, 0.13 * s, 0.024, accentMat, { rz: 0.36, cast: false });
+    addBox(root, 0.056, 1.26 * s, 0.134, 0.048, 0.13 * s, 0.024, accentMat, { rz: -0.36, cast: false });
     addBox(root, 0, 1.01 * s, 0.15, 0.016, 0.3 * s, 0.012, accentMat, { cast: false });
     addBox(root, -0.108, 1.135 * s, 0.15, 0.074, 0.065, 0.018, accentMat, { cast: false });
     addBox(root, -0.108, 1.168 * s, 0.154, 0.078, 0.02, 0.02, topMat, { cast: false });
-    // Jacket buttons
     for (const by of [0.95, 1.045, 1.135]) {
       addIco(root, 0.022, by * s, 0.154, 0.012, 0, trimMat);
     }
   }
 
-  // --- Articulated rounded arms pivoted neatly inside sloped shoulders ---
+  // --- Articulated arms with forearm + thumb/hand silhouette + wristwatch on Father ---
   const buildArm = (xSign) => {
     const arm = new THREE.Group();
-    const shX = xSign * (style === 'mother' ? 0.2 : 0.232);
+    const shX = xSign * (style === 'mother' ? 0.198 : 0.23);
     arm.position.set(shX, 1.265 * s, 0);
-    // Rounded shoulder cap blended into yoke
-    addIco(arm, 0, 0, 0, 0.064, 1, topMat, 1.0, 0.96, 0.94);
-    // Tapered sleeve
-    addCyl(arm, 0, -0.22 * s, 0, 0.058, 0.045, 0.43 * s, 8, topMat);
+    addIco(arm, 0, 0, 0, 0.062, 1, topMat, 1.0, 0.96, 0.94);
+    addCyl(arm, 0, -0.115 * s, 0, 0.056, 0.048, 0.23 * s, 9, topMat);
+    // Slight natural elbow curve
+    addIco(arm, 0, -0.22 * s, -0.005, 0.046, 1, topMat, 0.95, 0.95, 0.95);
+    addCyl(arm, 0, -0.325 * s, 0.012, 0.047, 0.041, 0.21 * s, 9, topMat, { rx: -0.08 });
     // Cuff
-    addCyl(arm, 0, -0.43 * s, 0, 0.05, 0.048, 0.042, 8, innerMat, { cast: false });
-    // Rounded hand
-    addIco(arm, 0, -0.48 * s, 0.008, 0.045, 1, skinMat, 0.9, 1.08, 0.88);
-    // Slight natural outward hang
-    arm.rotation.z = xSign * 0.1;
+    addCyl(arm, 0, -0.43 * s, 0.022, 0.046, 0.044, 0.038, 9, innerMat, { cast: false });
+    if (style === 'father' && xSign < 0) {
+      addCyl(arm, 0, -0.41 * s, 0.02, 0.048, 0.048, 0.024, 10, trimMat, { cast: false });
+      addBox(arm, -0.036, -0.41 * s, 0.028, 0.018, 0.024, 0.024, brassMat, { cast: false });
+    }
+    // Hand + articulated thumb nub
+    addIco(arm, 0, -0.478 * s, 0.028, 0.04, 1, skinMat, 0.85, 1.08, 0.78);
+    addIco(arm, -xSign * 0.028, -0.465 * s, 0.05, 0.018, 0, skinMat, 0.85, 1.15, 0.95);
+    arm.rotation.z = xSign * 0.095;
     return arm;
   };
   const leftArm = buildArm(-1);
   const rightArm = buildArm(1);
   root.add(leftArm, rightArm);
 
-  // --- Detailed low-poly travel bags ---
+  // --- Detailed travel bags ---
   const bagArm = bagSide < 0 ? leftArm : rightArm;
   const bag = new THREE.Group();
-  bag.position.set(bagSide * 0.06, -0.66 * s, 0.02);
+  bag.position.set(bagSide * 0.06, -0.66 * s, 0.03);
   if (style === 'mother') {
-    // Cozy rounded weekender duffle/tote with leather straps & brass buckle
     const body = addIco(bag, 0, -0.02, 0, 0.18, 1, bagMat, 0.65, 0.85, 1.3);
     body.castShadow = true;
     addBox(bag, 0, -0.02, -0.09, 0.24, 0.28, 0.035, trimMat, { cast: false });
     addBox(bag, 0, -0.02, 0.09, 0.24, 0.28, 0.035, trimMat, { cast: false });
     addBox(bag, -0.125, -0.02, -0.09, 0.02, 0.04, 0.045, brassMat, { cast: false });
     addBox(bag, -0.125, -0.02, 0.09, 0.02, 0.04, 0.045, brassMat, { cast: false });
-    // Arched handle
     const handle = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.018, 5, 8, Math.PI), trimMat);
     handle.rotation.y = Math.PI / 2;
     handle.position.set(0, 0.11, 0);
     bag.add(handle);
   } else {
-    // Vintage structured leather suitcase with corner guards & brass latches
     addBox(bag, 0, -0.02, 0, 0.18, 0.34, 0.44, bagMat);
-    // Straps
     addBox(bag, 0, -0.02, -0.12, 0.195, 0.35, 0.04, trimMat, { cast: false });
     addBox(bag, 0, -0.02, 0.12, 0.195, 0.35, 0.04, trimMat, { cast: false });
-    // Brass latches on top rim
     addBox(bag, 0, 0.155, -0.08, 0.05, 0.025, 0.04, brassMat, { cast: false });
     addBox(bag, 0, 0.155, 0.08, 0.05, 0.025, 0.04, brassMat, { cast: false });
-    // Handle
     addBox(bag, 0, 0.195, 0, 0.038, 0.07, 0.14, trimMat);
     addBox(bag, 0, 0.225, 0, 0.042, 0.03, 0.18, trimMat);
-    // Tiny luggage tag
     addBox(bag, 0.08, 0.1, 0.23, 0.02, 0.07, 0.04, accentMat, { cast: false });
   }
   bagArm.add(bag);
 
-  // --- Sculpted neck + faceted oval head + expressive friendly face ---
-  addCyl(root, 0, 1.36 * s, 0, 0.054, 0.064, 0.12 * s, 7, skinMat);
+  // --- Sculpted neck + contoured face with sclera/iris/catchlight eyes ---
+  addCyl(root, 0, 1.36 * s, 0, 0.046, 0.058, 0.12 * s, 9, skinMat);
 
   const head = new THREE.Group();
   head.position.set(0, 1.54 * s, 0.01);
-  // Faceted oval head
-  addIco(head, 0, 0, 0, 0.155, 1, skinMat, 0.94, 1.07, 0.96);
-  // Subtle ears
-  addIco(head, -0.145, -0.01, 0, 0.036, 0, skinMat, 0.55, 1.0, 0.75);
-  addIco(head, 0.145, -0.01, 0, 0.036, 0, skinMat, 0.55, 1.0, 0.75);
-  // Tiny sculpted nose
-  addIco(head, 0, -0.018, 0.146, 0.026, 0, skinMat, 0.85, 1.1, 1.25);
+  // Cranium + tapered jawline contour
+  addIco(head, 0, 0.012, -0.005, 0.148, 2, skinMat, 0.92, 1.02, 0.95);
+  addIco(head, 0, -0.058, 0.016, 0.112, 1, skinMat, 0.84, 0.82, 0.88);
+  // Natural ears
+  addIco(head, -0.138, -0.006, 0.0, 0.032, 1, skinMat, 0.52, 0.95, 0.72);
+  addIco(head, 0.138, -0.006, 0.0, 0.032, 1, skinMat, 0.52, 0.95, 0.72);
+  if (style === 'mother') {
+    // Tiny pearl stud earrings
+    addIco(head, -0.144, -0.032, 0.005, 0.012, 0, innerMat, 1, 1, 1);
+    addIco(head, 0.144, -0.032, 0.005, 0.012, 0, innerMat, 1, 1, 1);
+  }
+  // Sculpted nose bridge
+  addIco(head, 0, -0.014, 0.136, 0.022, 1, skinMat, 0.74, 1.15, 1.15);
 
-  // Friendly small oval eyes + brows + very subtle cheek warmth on Mother only
-  for (const ex of [-0.05, 0.05]) {
-    addCyl(head, ex, 0.018, 0.139, 0.0135, 0.0135, 0.016, 8, eyeMat, { rx: Math.PI / 2, cast: false });
-    addBox(head, ex, 0.054, 0.136, 0.036, 0.0095, 0.01, hairMat, {
-      rz: ex < 0 ? 0.06 : -0.06,
+  // Expressive eyes: sclera disc + colored iris + pupil + glint + sculpted brow
+  for (const ex of [-0.048, 0.048]) {
+    addCyl(head, ex, 0.018, 0.129, 0.022, 0.022, 0.01, 10, scleraMat, { rx: Math.PI / 2, cast: false });
+    addCyl(head, ex, 0.018, 0.134, 0.013, 0.013, 0.009, 10, irisMat, { rx: Math.PI / 2, cast: false });
+    addCyl(head, ex, 0.018, 0.137, 0.007, 0.007, 0.008, 8, eyeMat, { rx: Math.PI / 2, cast: false });
+    addIco(head, ex + 0.005, 0.023, 0.141, 0.0038, 0, scleraMat);
+    // Natural arched brow
+    addBox(head, ex, 0.052, 0.128, 0.042, 0.0085, 0.012, hairMat, {
+      rz: ex < 0 ? 0.09 : -0.09,
       cast: false,
     });
     if (style === 'mother') {
-      addCyl(head, ex * 1.48, -0.02, 0.128, 0.018, 0.018, 0.006, 8, blushMat, {
+      // Subtle upper lash line & cheek warmth
+      addBox(head, ex, 0.034, 0.133, 0.038, 0.005, 0.008, eyeMat, { cast: false });
+      addCyl(head, ex * 1.48, -0.022, 0.12, 0.019, 0.019, 0.006, 8, blushMat, {
         rx: Math.PI / 2,
         cast: false,
       });
     }
   }
-  // Soft warm curved smile arc
-  const smile = new THREE.Mesh(new THREE.TorusGeometry(0.023, 0.0045, 5, 8, Math.PI), eyeMat);
+
+  // Soft natural mouth arc
+  const mouthMat = lowPolyMat(0x7c4a3e, 0.72);
+  const smile = new THREE.Mesh(new THREE.TorusGeometry(0.017, 0.0028, 6, 10, Math.PI), mouthMat);
   smile.rotation.z = Math.PI;
-  smile.position.set(0, -0.056, 0.133);
+  smile.position.set(0, -0.056, 0.121);
   head.add(smile);
 
   if (style === 'mother') {
-    // Layered chestnut hair crown hugging the back & top cleanly outside skull
-    addIco(head, 0, 0.055, -0.024, 0.163, 1, hairMat, 0.99, 0.88, 1.02);
-    // Softly curved swept side bangs framing forehead
-    addIco(head, -0.065, 0.102, 0.088, 0.072, 1, hairMat, 1.12, 0.48, 0.78);
-    addIco(head, 0.075, 0.098, 0.084, 0.068, 1, hairMat, 1.08, 0.45, 0.76);
-    // Side locks curving softly near cheeks
-    addIco(head, -0.126, -0.005, -0.018, 0.062, 1, hairMat, 0.68, 1.42, 0.96);
-    addIco(head, 0.126, -0.005, -0.018, 0.062, 1, hairMat, 0.68, 1.42, 0.96);
-    // Low cozy bun + cream scrunchie
-    const scrunchie = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.018, 6, 9), accentMat);
+    // Rich sculpted chestnut hair crown + side part + soft framing strands + low bun
+    addIco(head, 0, 0.056, -0.022, 0.156, 2, hairMat, 0.99, 0.86, 1.02);
+    addIco(head, -0.058, 0.098, 0.082, 0.068, 1, hairMat, 1.12, 0.46, 0.78);
+    addIco(head, 0.07, 0.094, 0.078, 0.064, 1, hairMat, 1.08, 0.44, 0.76);
+    addIco(head, -0.122, -0.008, -0.018, 0.056, 1, hairMat, 0.62, 1.38, 0.92);
+    addIco(head, 0.122, -0.008, -0.018, 0.056, 1, hairMat, 0.62, 1.38, 0.92);
+    const scrunchie = new THREE.Mesh(new THREE.TorusGeometry(0.056, 0.016, 6, 10), accentMat);
     scrunchie.rotation.x = Math.PI / 2;
-    scrunchie.position.set(0, -0.02, -0.18);
+    scrunchie.position.set(0, -0.022, -0.172);
     head.add(scrunchie);
-    addIco(head, 0, -0.01, -0.22, 0.082, 1, hairMat, 1.0, 0.9, 0.92);
+    addIco(head, 0, -0.012, -0.208, 0.076, 1, hairMat, 1.0, 0.9, 0.92);
   } else {
-    // Neat swept espresso hair cap
-    addIco(head, 0, 0.07, -0.022, 0.161, 1, hairMat, 0.98, 0.78, 1.0);
-    // Styled side-parted quiff wave on front top
-    addIco(head, 0.036, 0.136, 0.078, 0.072, 1, hairMat, 1.28, 0.52, 0.88);
-    addIco(head, -0.07, 0.122, 0.074, 0.056, 1, hairMat, 1.02, 0.46, 0.8);
-    // Delicate low-poly glasses sitting cleanly against the face (tucked temple arms)
-    for (const gx of [-0.05, 0.05]) {
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.033, 0.0052, 6, 12), trimMat);
-      rim.position.set(gx, 0.019, 0.146);
+    // Sculpted dark espresso hair + textured top wave + sideburns + thin eyeglasses
+    addIco(head, 0, 0.068, -0.02, 0.154, 2, hairMat, 0.98, 0.76, 1.0);
+    addIco(head, 0.032, 0.132, 0.072, 0.068, 1, hairMat, 1.24, 0.48, 0.86);
+    addIco(head, -0.066, 0.118, 0.068, 0.052, 1, hairMat, 1.0, 0.44, 0.78);
+    // Neat sideburns
+    addBox(head, -0.13, 0.018, 0.038, 0.014, 0.058, 0.036, hairMat, { cast: false });
+    addBox(head, 0.13, 0.018, 0.038, 0.014, 0.058, 0.036, hairMat, { cast: false });
+    // Slim dark metal glasses
+    for (const gx of [-0.048, 0.048]) {
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.031, 0.0044, 6, 14), trimMat);
+      rim.position.set(gx, 0.018, 0.139);
       head.add(rim);
     }
-    addBox(head, 0, 0.021, 0.146, 0.034, 0.006, 0.006, trimMat, { cast: false }); // bridge
-    // Temple arms tucked straight back from outer rim edge toward ears
-    addBox(head, -0.098, 0.02, 0.082, 0.006, 0.006, 0.132, trimMat, { ry: 0.24, cast: false });
-    addBox(head, 0.098, 0.02, 0.082, 0.006, 0.006, 0.132, trimMat, { ry: -0.24, cast: false });
-    // Friendly trimmed mustache curved gently above smile
-    addBox(head, -0.02, -0.042, 0.141, 0.042, 0.013, 0.014, hairMat, { rz: 0.14, cast: false });
-    addBox(head, 0.02, -0.042, 0.141, 0.042, 0.013, 0.014, hairMat, { rz: -0.14, cast: false });
+    addBox(head, 0, 0.02, 0.139, 0.034, 0.005, 0.005, trimMat, { cast: false });
+    addBox(head, -0.095, 0.019, 0.078, 0.005, 0.005, 0.128, trimMat, { ry: 0.24, cast: false });
+    addBox(head, 0.095, 0.019, 0.078, 0.005, 0.005, 0.128, trimMat, { ry: -0.24, cast: false });
+    // Neat trimmed mustache
+    addBox(head, -0.018, -0.039, 0.132, 0.038, 0.011, 0.012, hairMat, { rz: 0.12, cast: false });
+    addBox(head, 0.018, -0.039, 0.132, 0.038, 0.011, 0.012, hairMat, { rz: -0.12, cast: false });
   }
 
   root.add(head);
@@ -414,19 +529,30 @@ export function buildLowPolyWorld(scene) {
   const world = new THREE.Group();
   scene.add(world);
 
-  // Shared calibrated low-poly palette (gently muted for a calm, slightly softer mood)
+  // Load CC0 Poly Haven 1k textures locally for crisp tactile surfaces
+  const woodFloorDiff = loadTileTexture('/polyhaven/tex/wood_floor_diff.jpg', 3.2, 3.2, true);
+  const woodFloorRough = loadTileTexture('/polyhaven/tex/wood_floor_rough.jpg', 3.2, 3.2, false);
+  const wallPlasterDiff = loadTileTexture('/polyhaven/tex/wall_plaster_diff.jpg', 2.5, 1.5, true);
+  const wallPlasterRough = loadTileTexture('/polyhaven/tex/wall_plaster_rough.jpg', 2.5, 1.5, false);
+  const chimneyBrickDiff = loadTileTexture('/polyhaven/tex/chimney_brick_diff.jpg', 1.5, 2.5, true);
+  const basementWallDiff = loadTileTexture('/polyhaven/tex/basement_wall_diff.jpg', 3.2, 1.6, true);
+  const basementFloorDiff = loadTileTexture('/polyhaven/tex/basement_floor_diff.jpg', 3.5, 4.5, true);
+
+  // Shared calibrated low-poly palette + Poly Haven surface maps
   const M = {
-    stucco: lowPolyMat(0xe0d9c8, 0.94),
-    stuccoShade: lowPolyMat(0xd4ccb8, 0.94),
+    stucco: lowPolyMat(0xf4efe3, 0.94, 0, { map: wallPlasterDiff, roughnessMap: wallPlasterRough }),
+    stuccoShade: lowPolyMat(0xe8e0cf, 0.94, 0, { map: wallPlasterDiff, roughnessMap: wallPlasterRough }),
     trim: lowPolyMat(0xf0ebe0, 0.78),
     roof: lowPolyMat(0xa65f4d, 0.86),
     roofDark: lowPolyMat(0x884c3d, 0.88),
-    chimney: lowPolyMat(0x8b5344, 0.94),
+    chimney: lowPolyMat(0xddb8ab, 0.94, 0, { map: chimneyBrickDiff }),
     foundation: lowPolyMat(0x73746d, 0.96),
-    woodFloor: lowPolyMat(0xa67e56, 0.8),
-    woodFloorAlt: lowPolyMat(0x98704a, 0.82),
+    woodFloor: lowPolyMat(0xe5d3be, 0.82, 0, { map: woodFloorDiff, roughnessMap: woodFloorRough }),
+    woodFloorAlt: lowPolyMat(0xd9c3aa, 0.84, 0, { map: woodFloorDiff, roughnessMap: woodFloorRough }),
     porchWood: lowPolyMat(0x8f6b47, 0.85),
     darkWood: lowPolyMat(0x523c29, 0.78),
+    basementWall: lowPolyMat(0xe8e4dc, 0.9, 0, { map: basementWallDiff }),
+    basementFloor: lowPolyMat(0xdedbd2, 0.88, 0, { map: basementFloorDiff }),
     tileCream: lowPolyMat(0xddd7c9, 0.6),
     tileSage: lowPolyMat(0x97a892, 0.6),
     tileBathA: lowPolyMat(0xb2cdd0, 0.48),
@@ -436,6 +562,8 @@ export function buildLowPolyWorld(scene) {
     doorBluePanel: lowPolyMat(0x354d5e, 0.66),
     doorWood: lowPolyMat(0xa17652, 0.72),
     doorWoodPanel: lowPolyMat(0x896243, 0.75),
+    doorBasement: lowPolyMat(0x4d3828, 0.8),
+    doorBasementPanel: lowPolyMat(0x38281c, 0.84),
     brass: lowPolyMat(0xbda057, 0.34, 0.7),
     steel: lowPolyMat(0x8f999b, 0.36, 0.72),
     ceramic: lowPolyMat(0xe8e4da, 0.4),
@@ -508,12 +636,17 @@ export function buildLowPolyWorld(scene) {
   // =========================================================================
   // 1. TERRAIN & SURROUNDING ROLLING LOW-POLY HILLS
   // =========================================================================
-  const terrainGeo = new THREE.PlaneGeometry(165, 165, 48, 48);
+  const terrainGeo = new THREE.PlaneGeometry(160, 160, 40, 40);
   terrainGeo.rotateX(-Math.PI / 2);
   const posAttr = terrainGeo.attributes.position;
   for (let i = 0; i < posAttr.count; i++) {
-    const x = posAttr.getX(i);
-    const z = posAttr.getZ(i);
+    let x = posAttr.getX(i);
+    let z = posAttr.getZ(i);
+    // Align inner ring of terrain vertices flush inside the house perimeter [-6.9..6.9, -4.9..4.9]
+    if (Math.abs(x + 4) < 0.01) { x = -6.9; posAttr.setX(i, x); }
+    else if (Math.abs(x - 4) < 0.01) { x = 6.9; posAttr.setX(i, x); }
+    if (Math.abs(z + 4) < 0.01) { z = -4.9; posAttr.setZ(i, z); }
+    else if (Math.abs(z - 4) < 0.01) { z = 4.9; posAttr.setZ(i, z); }
     let y = groundHeightAt(x, z);
     // Subtle recessed pond bed
     const pnx = (x - POND.cx) / POND.rx;
@@ -524,8 +657,23 @@ export function buildLowPolyWorld(scene) {
     }
     posAttr.setY(i, y);
   }
-  const facetedTerrain = terrainGeo.toNonIndexed();
+  const rawFaceted = terrainGeo.toNonIndexed();
   terrainGeo.dispose();
+
+  // Remove grass triangles inside the house/basement footprint so stairwell & basement remain clear
+  const rawPos = rawFaceted.attributes.position;
+  const keptCoords = [];
+  for (let i = 0; i < rawPos.count; i += 3) {
+    const cx = (rawPos.getX(i) + rawPos.getX(i + 1) + rawPos.getX(i + 2)) / 3;
+    const cz = (rawPos.getZ(i) + rawPos.getZ(i + 1) + rawPos.getZ(i + 2)) / 3;
+    if (Math.abs(cx) < 6.88 && Math.abs(cz) < 4.88) continue;
+    for (let k = 0; k < 3; k++) {
+      keptCoords.push(rawPos.getX(i + k), rawPos.getY(i + k), rawPos.getZ(i + k));
+    }
+  }
+  rawFaceted.dispose();
+  const facetedTerrain = new THREE.BufferGeometry();
+  facetedTerrain.setAttribute('position', new THREE.Float32BufferAttribute(keptCoords, 3));
   facetedTerrain.computeVertexNormals();
 
   // Per-triangle vertex coloring for crisp low-poly meadow & hills
@@ -612,29 +760,33 @@ export function buildLowPolyWorld(scene) {
   const wh = HOUSE.wallHeight; // 3.3
   const wt = HOUSE.wallThick; // 0.3
 
-  // Solid stone foundation plinth (kept steady under player feet during glitch)
+  // Solid stone foundation plinth split cleanly around the basement stairwell opening [x:1.5..4.4, z:-1.52..0.0]
   const floorKeep = new Set();
   const markFloor = (m) => { floorKeep.add(m); return m; };
-  markFloor(addBox(houseGroup, 0, fy / 2, 0, 14.3, fy, 10.3, M.foundation, { cast: false }));
+  markFloor(addBox(houseGroup, -2.825, fy / 2, 0, 8.65, fy, 10.3, M.foundation, { cast: false })); // West half + Hallway [-7.15..1.5]
+  markFloor(addBox(houseGroup, 4.325, fy / 2, -3.335, 5.65, fy, 3.63, M.foundation, { cast: false })); // NE under Bath [1.5..7.15, -5.15..-1.52]
+  markFloor(addBox(houseGroup, 4.325, fy / 2, 2.575, 5.65, fy, 5.15, M.foundation, { cast: false })); // SE under Kitchen [1.5..7.15, 0.0..5.15]
+  markFloor(addBox(houseGroup, 5.775, fy / 2, -0.76, 2.75, fy, 1.52, M.foundation, { cast: false })); // Far-East Bath [4.4..7.15, -1.52..0.0]
 
   // Distinct room floors (offset slightly above foundation to avoid Z-fighting)
   const floorTopY = fy + 0.005;
   // Central hallway wood floor
   markFloor(addBox(houseGroup, 0, floorTopY - 0.02, 0, 3.02, 0.04, 9.8, M.woodFloor, { cast: false }));
-  // Living room wood floor (with striped planks feel)
+  // Living room wood floor
   markFloor(addBox(houseGroup, -4.25, floorTopY - 0.02, 2.5, 5.5, 0.04, 4.9, M.woodFloorAlt, { cast: false }));
   // Bedroom wood floor
   markFloor(addBox(houseGroup, -4.25, floorTopY - 0.02, -2.5, 5.5, 0.04, 4.9, M.woodFloor, { cast: false }));
-  // Kitchen checkered tile floor (compact grid)
+  // Kitchen checkered tile floor
   for (let x = 1.85; x < 6.75; x += 0.85) {
     for (let z = 0.4; z < 4.75; z += 0.85) {
       const even = (Math.round(x / 0.85) + Math.round(z / 0.85)) % 2 === 0;
       markFloor(addBox(houseGroup, x, floorTopY - 0.02, z, 0.84, 0.04, 0.84, even ? M.tileCream : M.tileSage, { cast: false }));
     }
   }
-  // Bathroom cool tile floor
+  // Bathroom cool tile floor (skipping enclosed basement stairwell corner x < 4.4 && z > -1.52)
   for (let x = 1.85; x < 6.75; x += 0.85) {
     for (let z = -4.55; z < -0.25; z += 0.85) {
+      if (x < 4.42 && z > -1.55) continue;
       const even = (Math.round(x / 0.85) + Math.round(z / 0.85)) % 2 === 0;
       markFloor(addBox(houseGroup, x, floorTopY - 0.02, z, 0.84, 0.04, 0.84, even ? M.tileBathA : M.tileBathB, { cast: false }));
     }
@@ -719,19 +871,37 @@ export function buildLowPolyWorld(scene) {
   addBox(houseGroup, -1.5, fy + 1.26, 1.4, 0.3, 2.52, 0.1, M.trim);
   addBox(houseGroup, -1.5, fy + 1.26, 3.6, 0.3, 2.52, 0.1, M.trim);
 
-  // East hallway wall (x = +1.5)
+  // East hallway wall (x = +1.5): solid [-5..-3.1], bathroom [-3.1..-1.7], stub [-1.7..-1.5], basement door [-1.5..-0.1], solid [-0.1..1.4], open arch [1.4..3.6], solid [3.6..5]
   wallBox(1.5, fy + wh / 2, -4.05, iw, wh, 1.9, M.stuccoShade);
   wallBox(1.5, fy + 2.4 + (wh - 2.4) / 2, -2.4, iw, wh - 2.4, 1.4, M.stuccoShade);
-  wallBox(1.5, fy + wh / 2, -0.15, iw, wh, 3.1, M.stuccoShade);
+  wallBox(1.5, fy + wh / 2, -1.6, iw, wh, 0.2, M.stuccoShade);
+  wallBox(1.5, fy + 2.4 + (wh - 2.4) / 2, -0.8, iw, wh - 2.4, 1.4, M.stuccoShade); // basement door lintel
+  wallBox(1.5, fy + wh / 2, 0.65, iw, wh, 1.5, M.stuccoShade);
   wallBox(1.5, fy + 2.55 + (wh - 2.55) / 2, 2.5, iw, wh - 2.55, 2.2, M.stuccoShade);
   wallBox(1.5, fy + wh / 2, 4.3, iw, wh, 1.4, M.stuccoShade);
   addBox(houseGroup, 1.5, fy + 2.52, 2.5, 0.3, 0.1, 2.28, M.trim);
   addBox(houseGroup, 1.5, fy + 1.26, 1.4, 0.3, 2.52, 0.1, M.trim);
   addBox(houseGroup, 1.5, fy + 1.26, 3.6, 0.3, 2.52, 0.1, M.trim);
 
+  // Enclosed basement stairwell walls in SW Bathroom corner (keeps Bathroom private & stairwell framed cleanly to ceiling)
+  const stairwellBackTex = loadTileTexture('/polyhaven/tex/basement_wall_diff.jpg', 1.1, 1.9, true);
+  const stairwellBackMat = lowPolyMat(0xd6d2c9, 0.92, 0, { map: stairwellBackTex });
+  wallBox(2.96, fy + (wh + 0.08) / 2, -1.59, 2.92, wh + 0.08, 0.16, M.stuccoShade);
+  wallBox(4.38, fy + (wh + 0.08) / 2, -0.78, 0.18, wh + 0.08, 1.66, stairwellBackMat);
+
   // Cross walls dividing front/back rooms (z = 0)
   wallBox(-4.25, fy + wh / 2, 0, 5.5, wh, iw, M.stuccoShade);
   wallBox(4.25, fy + wh / 2, 0, 5.5, wh, iw, M.stuccoShade);
+
+  // Interior baseboards along hallway & living/bedroom walls for architectural polish
+  for (const bz of [-4.86, 4.86]) {
+    addBox(houseGroup, -4.25, fy + 0.06, bz, 5.4, 0.12, 0.05, M.trim, { cast: false });
+    addBox(houseGroup, 4.25, fy + 0.06, bz, 5.4, 0.12, 0.05, M.trim, { cast: false });
+  }
+  for (const bx of [-1.36, 1.36]) {
+    addBox(houseGroup, bx, fy + 0.06, -4.05, 0.05, 0.12, 1.85, M.trim, { cast: false });
+    addBox(houseGroup, bx, fy + 0.06, 4.3, 0.05, 0.12, 1.38, M.trim, { cast: false });
+  }
 
   // Flat interior ceiling slab
   addBox(houseGroup, 0, fy + wh + 0.06, 0, 14.1, 0.14, 10.1, M.trim, { cast: false });
@@ -739,6 +909,101 @@ export function buildLowPolyWorld(scene) {
   for (const bx of [-4.2, 0, 4.2]) {
     addBox(houseGroup, bx, fy + wh - 0.08, 0, 0.22, 0.18, 9.7, M.darkWood, { cast: false });
   }
+
+  // =========================================================================
+  // 3b. GLOBAL BASEMENT CHAMBER & DESCENDING STAIRWELL (Built into house)
+  // =========================================================================
+  const basementGroup = new THREE.Group();
+  world.add(basementGroup);
+  const bFloorY = BASEMENT.floorY; // -2.55
+  const bCeilY = -0.02;
+  const bHeight = bCeilY - bFloorY;
+
+  // Concrete basement floor + cinderblock perimeter walls
+  addBox(basementGroup, 4.2, bFloorY - 0.08, 0, 5.8, 0.16, 10.0, M.basementFloor, { cast: false });
+  addBox(basementGroup, 1.48, bFloorY + bHeight / 2, 0, 0.24, bHeight, 10.0, M.basementWall, { cast: false }); // West wall under hallway
+  addBox(basementGroup, 6.95, bFloorY + bHeight / 2, 0, 0.24, bHeight, 10.0, M.basementWall, { cast: false }); // East outer foundation wall
+  addBox(basementGroup, 4.2, bFloorY + bHeight / 2, -4.95, 5.6, bHeight, 0.24, M.basementWall, { cast: false }); // North foundation wall
+  addBox(basementGroup, 4.2, bFloorY + bHeight / 2, 4.95, 5.6, bHeight, 0.24, M.basementWall, { cast: false }); // South foundation wall
+  // Stairwell side concrete walls below ground level
+  addBox(basementGroup, 2.95, bFloorY + bHeight / 2, -1.59, 2.9, bHeight, 0.16, M.basementWall, { cast: false });
+  addBox(basementGroup, 2.95, bFloorY + bHeight / 2, -0.02, 2.9, bHeight, 0.16, M.basementWall, { cast: false });
+
+  // Heavy wood joists & utility iron pipes running under the first floor
+  for (const jz of [-3.6, -2.2, 0.8, 2.2, 3.6]) {
+    addBox(basementGroup, 4.2, bCeilY - 0.1, jz, 5.3, 0.18, 0.18, M.darkWood, { cast: false });
+  }
+  addCyl(basementGroup, 2.2, bCeilY - 0.28, 0, 0.05, 0.05, 9.5, 8, M.steel, { rx: Math.PI / 2, cast: false });
+  addCyl(basementGroup, 2.55, bCeilY - 0.28, 0, 0.035, 0.035, 9.5, 8, M.chimney, { rx: Math.PI / 2, cast: false });
+
+  // 11 stone/concrete cellar stairs descending from Hallway threshold (x: 1.55 -> 4.35, z: -0.80)
+  const stairSteps = 11;
+  const stairLipMat = lowPolyMat(0x9a9184, 0.84);
+  for (let i = 0; i < stairSteps; i++) {
+    const t = (i + 0.5) / stairSteps;
+    const sx = BASEMENT.stairStartX + t * (BASEMENT.stairEndX - BASEMENT.stairStartX);
+    const sy = fy + (bFloorY - fy) * t;
+    addBox(basementGroup, sx, sy - 0.12, -0.8, 0.28, 0.24, 1.4, M.basementFloor);
+    // Worn contrasting tread nosing so every descending step reads clearly
+    addBox(basementGroup, sx - 0.125, sy + 0.006, -0.8, 0.045, 0.024, 1.4, stairLipMat, { cast: false });
+  }
+  // Wooden stairwell handrail along south stair wall
+  addBox(basementGroup, 2.95, (fy + bFloorY) * 0.5 + 0.86, -0.16, 3.15, 0.06, 0.06, M.doorWood, { rz: -0.78 });
+
+  // Caged hanging bulb cord + glowing filament bulb tucked cleanly inside the Poly Haven lamp cage
+  addCyl(basementGroup, 3.15, 3.04, -0.8, 0.016, 0.016, 1.15, 6, M.black, { cast: false });
+  const basementBulbMat = new THREE.MeshStandardMaterial({
+    color: 0xede6d5,
+    emissive: 0xd9e6f2,
+    emissiveIntensity: 0.04,
+    roughness: 0.28,
+  });
+  const basementBulbMesh = new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 8), basementBulbMat);
+  basementBulbMesh.position.set(3.15, 1.96, -0.8);
+  basementGroup.add(basementBulbMesh);
+
+  // Dual eerie cellar lights (balanced stairwell cage + deeper chamber bounce revealing stairs & basement)
+  const basementLight = new THREE.PointLight(0xbcd1e3, 0.0, 14.5, 1.55);
+  basementLight.position.set(3.15, 1.82, -0.8);
+  basementGroup.add(basementLight);
+  const basementDeepLight = new THREE.PointLight(0x88a6bf, 0.0, 14.0, 1.38);
+  basementDeepLight.position.set(4.55, -1.1, -0.8);
+  basementGroup.add(basementDeepLight);
+
+  // Poly Haven CC0 props inside the Basement chamber
+  loadPolyHavenProp('/polyhaven/models/caged_hanging_light/caged_hanging_light.gltf', {
+    parent: basementGroup,
+    x: 3.15,
+    y: 1.9,
+    z: -0.8,
+    rotY: 0,
+    targetHeight: 0.65,
+    castShadow: false,
+  });
+  loadPolyHavenProp('/polyhaven/models/Shelf_01/Shelf_01.gltf', {
+    parent: basementGroup,
+    x: 5.55,
+    y: bFloorY,
+    z: -2.95,
+    rotY: -Math.PI / 2,
+    targetHeight: 1.85,
+  });
+  loadPolyHavenProp('/polyhaven/models/barrel_03/barrel_03.gltf', {
+    parent: basementGroup,
+    x: 5.4,
+    y: bFloorY,
+    z: 0.72,
+    rotY: 0.4,
+    targetHeight: 0.92,
+  });
+  loadPolyHavenProp('/polyhaven/models/barrel_03/barrel_03.gltf', {
+    parent: basementGroup,
+    x: 4.85,
+    y: bFloorY,
+    z: 1.48,
+    rotY: 1.2,
+    targetHeight: 0.92,
+  });
 
   // Pitched terracotta gabled roof with wide cozy eaves
   const roofBaseY = fy + wh + 0.12; // 3.64
@@ -854,16 +1119,24 @@ export function buildLowPolyWorld(scene) {
   const doorObjects = [];
   const interactables = [];
 
+  const basementPlaqueMat = new THREE.MeshStandardMaterial({
+    map: createPlaqueTexture('BASEMENT', '#2c221b', '#e6dac5', '#a88c4a'),
+    emissive: 0x221b14,
+    emissiveIntensity: 0.16,
+    roughness: 0.88,
+  });
+
   for (const def of INITIAL_DOORS) {
     const pivot = new THREE.Group();
     pivot.position.set(def.hingeX, fy, def.hingeZ);
     pivot.rotation.y = def.baseAngle;
 
-    const dMat = def.color === 0x3b729c ? M.doorBlue : M.doorWood;
-    const panelMat = def.color === 0x3b729c ? M.doorBluePanel : M.doorWoodPanel;
+    const isBasementDoor = def.id === 'basement';
+    const dMat = def.color === 0x3b729c ? M.doorBlue : isBasementDoor ? M.doorBasement : M.doorWood;
+    const panelMat = def.color === 0x3b729c ? M.doorBluePanel : isBasementDoor ? M.doorBasementPanel : M.doorWoodPanel;
     const w = def.width;
     const h = 2.38;
-    const leaf = addBox(pivot, w / 2, h / 2, 0, w, h, 0.12, dMat);
+    addBox(pivot, w / 2, h / 2, 0, w, h, 0.12, dMat);
     // Recessed panels & brass kickplate
     addBox(pivot, w / 2, h * 0.29, 0.068, w * 0.68, 0.72, 0.02, panelMat, { cast: false });
     addBox(pivot, w / 2, h * 0.29, -0.068, w * 0.68, 0.72, 0.02, panelMat, { cast: false });
@@ -876,6 +1149,11 @@ export function buildLowPolyWorld(scene) {
       addBox(pivot, w / 2, h * 0.72, 0.068, w * 0.68, 0.72, 0.02, panelMat, { cast: false });
       addBox(pivot, w / 2, h * 0.72, -0.068, w * 0.68, 0.72, 0.02, panelMat, { cast: false });
     }
+    if (isBasementDoor) {
+      // Heavy iron cellar latch & hallway-side plaque decal (+Z in local door space faces -X Hallway)
+      addBox(pivot, w * 0.5, h * 0.68, 0.084, 0.44, 0.17, 0.014, basementPlaqueMat, { cast: false });
+      addBox(pivot, w - 0.16, 1.32, 0.084, 0.14, 0.05, 0.03, M.black, { cast: false });
+    }
     // Door handles on both sides
     addIco(pivot, w - 0.18, 1.04, 0.11, 0.065, 0, M.brass);
     addIco(pivot, w - 0.18, 1.04, -0.11, 0.065, 0, M.brass);
@@ -886,9 +1164,10 @@ export function buildLowPolyWorld(scene) {
     const frame = new THREE.Group();
     frame.position.set(def.hingeX, fy, def.hingeZ);
     frame.rotation.y = def.baseAngle;
-    addBox(frame, 0, h / 2, 0, 0.12, h + 0.08, 0.36, M.trim, { cast: false });
-    addBox(frame, w, h / 2, 0, 0.12, h + 0.08, 0.36, M.trim, { cast: false });
-    addBox(frame, w / 2, h + 0.06, 0, w + 0.24, 0.12, 0.38, M.trim, { cast: false });
+    const frameMat = isBasementDoor ? M.darkWood : M.trim;
+    addBox(frame, 0, h / 2, 0, 0.12, h + 0.08, 0.36, frameMat, { cast: false });
+    addBox(frame, w, h / 2, 0, 0.12, h + 0.08, 0.36, frameMat, { cast: false });
+    addBox(frame, w / 2, h + 0.06, 0, w + 0.24, 0.12, 0.38, frameMat, { cast: false });
     houseGroup.add(frame);
 
     const doorEntry = {
@@ -897,7 +1176,6 @@ export function buildLowPolyWorld(scene) {
       open: false,
       targetAngle: def.baseAngle,
     };
-    // Tag every mesh inside the door pivot so looking at panels, glass, or handles detects the door
     pivot.traverse((child) => {
       if (child.isMesh) {
         child.userData.door = doorEntry;
@@ -908,7 +1186,7 @@ export function buildLowPolyWorld(scene) {
   }
 
   // =========================================================================
-  // 4b. MOTHER & FATHER NPCs (Stylized low-poly with travel bags near front door)
+  // 4b. MOTHER & FATHER NPCs (Upgraded stylized sculpted models)
   // =========================================================================
   const skinMat = lowPolyMat(0xe5c5a8, 0.82);
   const blushMat = new THREE.MeshStandardMaterial({
@@ -918,7 +1196,10 @@ export function buildLowPolyWorld(scene) {
     opacity: 0.34,
     flatShading: true,
   });
-  const eyeMat = lowPolyMat(0x2b211b, 0.55);
+  const eyeMat = lowPolyMat(0x221915, 0.45);
+  const scleraMat = lowPolyMat(0xf5f1eb, 0.4);
+  const motherIrisMat = lowPolyMat(0x523929, 0.48);
+  const fatherIrisMat = lowPolyMat(0x3a4d5c, 0.48);
   const motherHair = lowPolyMat(0x52362a, 0.84);
   const fatherHair = lowPolyMat(0x3a2e27, 0.86);
   const mother = makeLowPolyParent({
@@ -926,6 +1207,8 @@ export function buildLowPolyWorld(scene) {
     blushMat,
     hairMat: motherHair,
     eyeMat,
+    scleraMat,
+    irisMat: motherIrisMat,
     topMat: M.coral,
     accentMat: M.creamFabric,
     innerMat: M.trim,
@@ -943,6 +1226,8 @@ export function buildLowPolyWorld(scene) {
     blushMat,
     hairMat: fatherHair,
     eyeMat,
+    scleraMat,
+    irisMat: fatherIrisMat,
     topMat: M.shutter,
     accentMat: M.doorBluePanel,
     innerMat: M.trim,
@@ -1017,7 +1302,7 @@ export function buildLowPolyWorld(scene) {
   }
   sofaBowl.visible = false;
   houseGroup.add(sofaBowl);
-  // Coffee table at (-4.2, 2.5)
+  // Coffee table at (-4.2, 2.5) + Poly Haven Lantern_01
   const ctable = new THREE.Group();
   ctable.position.set(-4.2, fy, 2.5);
   addBox(ctable, 0, 0.48, 0, 1.45, 0.09, 0.82, M.porchWood);
@@ -1026,7 +1311,32 @@ export function buildLowPolyWorld(scene) {
   }
   addCyl(ctable, 0.38, 0.59, 0.15, 0.075, 0.068, 0.13, 6, M.ceramic);
   addBox(ctable, -0.35, 0.56, -0.08, 0.38, 0.07, 0.28, M.coral);
+  loadPolyHavenProp('/polyhaven/models/Lantern_01/Lantern_01.gltf', {
+    parent: ctable,
+    x: 0.08,
+    y: 0.525,
+    z: -0.05,
+    rotY: 0.4,
+    targetHeight: 0.26,
+  });
   houseGroup.add(ctable);
+  // Framed landscape painting decal in Living Room above TV
+  const livingArt = new THREE.Group();
+  livingArt.position.set(-6.84, fy + 1.95, 2.5);
+  livingArt.rotation.y = Math.PI / 2;
+  addBox(livingArt, 0, 0, 0, 1.2, 0.86, 0.05, M.darkWood, { cast: false });
+  addBox(
+    livingArt,
+    0,
+    0,
+    0.03,
+    1.04,
+    0.72,
+    0.02,
+    new THREE.MeshStandardMaterial({ map: createPortraitDecalTexture(), roughness: 0.72 }),
+    { cast: false }
+  );
+  houseGroup.add(livingArt);
   // TV console at (-4.2, 0.65)
   const tv = new THREE.Group();
   tv.position.set(-4.2, fy, 0.65);
@@ -1090,11 +1400,13 @@ export function buildLowPolyWorld(scene) {
   houseGroup.add(fLamp);
 
   // --- Kitchen & Dining (Front-East) ---
-  // L-shaped counter & stove
+  // L-shaped counter & stove + upper cabinets
   addBox(houseGroup, 6.35, fy + 0.45, 2.45, 0.82, 0.9, 3.7, M.tileSage);
   addBox(houseGroup, 6.35, fy + 0.93, 2.45, 0.88, 0.08, 3.76, M.porchWood);
   addBox(houseGroup, 4.2, fy + 0.45, 0.62, 3.05, 0.9, 0.78, M.tileSage);
   addBox(houseGroup, 4.2, fy + 0.93, 0.62, 3.12, 0.08, 0.84, M.porchWood);
+  addBox(houseGroup, 4.2, fy + 2.38, 0.42, 2.6, 0.75, 0.42, M.tileCream); // upper cabinets
+  addBox(houseGroup, 6.55, fy + 2.38, 3.75, 0.42, 0.75, 1.4, M.tileCream);
   // Sink & faucet on east counter
   addBox(houseGroup, 6.35, fy + 0.98, 2.5, 0.56, 0.04, 0.72, M.steel);
   addCyl(houseGroup, 6.62, fy + 1.15, 2.5, 0.03, 0.035, 0.34, 6, M.steel);
@@ -1146,9 +1458,7 @@ export function buildLowPolyWorld(scene) {
     flatShading: true,
   });
   addBox(microGroup, -0.08, 0.2, 0.252, 0.36, 0.19, 0.015, microWindowMat, { cast: false });
-  // Little bowl inside visible when lit
   const microFood = addCyl(microGroup, -0.08, 0.16, 0.18, 0.09, 0.06, 0.08, 6, M.coral, { cast: false });
-  // Keypad panel + status LED
   addBox(microGroup, 0.24, 0.2, 0.235, 0.14, 0.28, 0.025, M.stoneLight, { cast: false });
   const microLedMat = new THREE.MeshBasicMaterial({ color: 0x828781 });
   addBox(microGroup, 0.24, 0.29, 0.252, 0.08, 0.04, 0.015, microLedMat, { cast: false });
@@ -1173,7 +1483,6 @@ export function buildLowPolyWorld(scene) {
   acGroup.add(acLouver);
   const acLedMat = new THREE.MeshBasicMaterial({ color: 0x737873 });
   addBox(acGroup, 0.56, 0.02, 0.172, 0.08, 0.04, 0.015, acLedMat, { cast: false });
-  // Soft cool-air breeze strips (hidden until AC is turned on)
   const acBreezeMat = new THREE.MeshBasicMaterial({
     color: 0xc2dce8,
     transparent: true,
@@ -1199,6 +1508,7 @@ export function buildLowPolyWorld(scene) {
   interactables.push(acGroup);
 
   // --- Bedroom (Back-West) ---
+  // Interactive Bed at (-5.45, -2.5)
   const bed = new THREE.Group();
   bed.position.set(-5.45, fy, -2.5);
   addBox(bed, 0, 0.24, 0, 2.3, 0.36, 1.85, M.darkWood);
@@ -1208,13 +1518,35 @@ export function buildLowPolyWorld(scene) {
   addBox(bed, -0.78, 0.68, -0.4, 0.48, 0.16, 0.68, M.creamFabric);
   addBox(bed, -0.78, 0.68, 0.4, 0.48, 0.16, 0.68, M.creamFabric);
   addBox(bed, 0.78, 0.7, 0, 0.52, 0.09, 1.8, M.coral); // throw blanket
+  const bedMeta = { type: 'bed', id: 'bed', label: INTERACT_TARGETS.bed.label };
+  bed.traverse((child) => {
+    if (child.isMesh) child.userData.interactive = bedMeta;
+  });
   houseGroup.add(bed);
-  // Nightstand & lamp
+  interactables.push(bed);
+  // Cozy Poly Haven ArmChair_01 in Bedroom SW corner
+  const bedChair = loadPolyHavenProp('/polyhaven/models/ArmChair_01/ArmChair_01.gltf', {
+    parent: houseGroup,
+    x: -6.15,
+    y: fy,
+    z: -0.82,
+    rotY: 0.72,
+    targetHeight: 0.9,
+  });
+  // Nightstand, lamp & Poly Haven alarm_clock_01
   const night = new THREE.Group();
   night.position.set(-6.3, fy, -4.35);
   addBox(night, 0, 0.32, 0, 0.65, 0.64, 0.62, M.porchWood);
-  addCyl(night, 0, 0.78, 0, 0.12, 0.18, 0.24, 6, M.sunYellow);
-  addIco(night, 0, 0.72, 0, 0.06, 0, M.lanternGlow);
+  addCyl(night, -0.1, 0.78, -0.08, 0.12, 0.18, 0.24, 6, M.sunYellow);
+  addIco(night, -0.1, 0.72, -0.08, 0.06, 0, M.lanternGlow);
+  loadPolyHavenProp('/polyhaven/models/alarm_clock_01/alarm_clock_01.gltf', {
+    parent: night,
+    x: 0.14,
+    y: 0.64,
+    z: 0.12,
+    rotY: 0.6,
+    targetHeight: 0.16,
+  });
   houseGroup.add(night);
   // Wardrobe
   const ward = new THREE.Group();
@@ -1225,7 +1557,7 @@ export function buildLowPolyWorld(scene) {
   addIco(ward, -0.08, 1.08, 0.39, 0.045, 0, M.brass);
   addIco(ward, 0.08, 1.08, 0.39, 0.045, 0, M.brass);
   houseGroup.add(ward);
-  // Cute framed mountain painting on Bedroom south divider wall
+  // Framed mountain painting on Bedroom south divider wall
   const art = new THREE.Group();
   art.position.set(-4.2, fy + 1.85, -0.18);
   art.rotation.y = Math.PI;
@@ -1240,14 +1572,12 @@ export function buildLowPolyWorld(scene) {
   houseGroup.add(art);
 
   // --- Bathroom (Back-East) ---
-  // Bathtub
   const tub = new THREE.Group();
   tub.position.set(5.75, fy, -4.15);
   addBox(tub, 0, 0.34, 0, 1.88, 0.68, 0.98, M.ceramic);
   addBox(tub, 0, 0.62, 0, 1.62, 0.16, 0.72, M.water, { cast: false });
   addCyl(tub, 0.82, 0.82, 0, 0.04, 0.04, 0.32, 6, M.steel);
   houseGroup.add(tub);
-  // Vanity sink & mirror
   const vanity = new THREE.Group();
   vanity.position.set(2.5, fy, -4.4);
   addBox(vanity, 0, 0.44, 0, 1.18, 0.88, 0.6, M.doorWood);
@@ -1255,17 +1585,52 @@ export function buildLowPolyWorld(scene) {
   addBox(vanity, 0, 1.56, -0.25, 0.96, 0.96, 0.06, M.trim);
   addBox(vanity, 0, 1.56, -0.21, 0.82, 0.82, 0.02, M.glass, { cast: false });
   houseGroup.add(vanity);
-  // Toilet
   const toilet = new THREE.Group();
   toilet.position.set(5.9, fy, -1.0);
   addCyl(toilet, -0.12, 0.24, 0, 0.26, 0.22, 0.48, 7, M.ceramic);
   addBox(toilet, 0.24, 0.54, 0, 0.3, 0.68, 0.5, M.ceramic);
   houseGroup.add(toilet);
 
-  // Subtle low-poly ceiling light fixtures
-  for (const [lx, lz] of [[-4.2, 2.5], [4.2, 2.5], [-4.2, -2.5], [4.2, -2.5], [0, 0]]) {
-    addCyl(houseGroup, lx, fy + wh - 0.02, lz, 0.26, 0.18, 0.14, 7, M.brass, { cast: false });
-    addIco(houseGroup, lx, fy + wh - 0.1, lz, 0.11, 0, M.lanternGlow);
+  // --- Interactive Room Ceiling Fixtures & Wall Light Switches ---
+  const roomLightCoords = {
+    living: [-4.2, 2.5],
+    kitchen: [4.2, 2.5],
+    hallway: [0, 0.2],
+    bedroom: [-4.2, -2.5],
+    bathroom: [4.2, -2.9],
+  };
+  const roomFixtureBulbs = {};
+  for (const [roomId, [lx, lz]] of Object.entries(roomLightCoords)) {
+    addCyl(houseGroup, lx, fy + wh - 0.02, lz, 0.28, 0.18, 0.12, 8, M.brass, { cast: false });
+    const bulbMat = new THREE.MeshStandardMaterial({
+      color: 0xf7edd2,
+      emissive: 0xffe4a8,
+      emissiveIntensity: 0.95,
+      roughness: 0.35,
+      flatShading: true,
+    });
+    const bulb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.115, 0), bulbMat);
+    bulb.position.set(lx, fy + wh - 0.1, lz);
+    houseGroup.add(bulb);
+    roomFixtureBulbs[roomId] = bulbMat;
+  }
+
+  const switchObjects = {};
+  for (const sw of LIGHT_SWITCHES) {
+    const swGroup = new THREE.Group();
+    swGroup.position.set(sw.x, sw.y, sw.z);
+    swGroup.rotation.y = sw.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+    addBox(swGroup, 0, 0, 0.008, 0.14, 0.21, 0.034, M.trim, { cast: false });
+    const paddle = addBox(swGroup, 0, 0, 0.026, 0.05, 0.078, 0.028, M.ceramic, { rx: -0.25, cast: false });
+    const ledMat = new THREE.MeshBasicMaterial({ color: 0xf4c462 });
+    addBox(swGroup, 0, 0.07, 0.024, 0.024, 0.024, 0.014, ledMat, { cast: false });
+    const swMeta = { type: 'switch', id: sw.id, label: sw.label };
+    swGroup.traverse((child) => {
+      if (child.isMesh) child.userData.interactive = swMeta;
+    });
+    houseGroup.add(swGroup);
+    interactables.push(swGroup);
+    switchObjects[sw.id] = { paddle, ledMat };
   }
 
   // =========================================================================
@@ -1817,6 +2182,14 @@ export function buildLowPolyWorld(scene) {
     if (nightStars.visible) {
       starMat.opacity = 0.72 + Math.sin(elapsed * 1.1) * 0.16;
     }
+
+    // Subtle eerie cellar light hum when basement is lit
+    if (basementLightEnabled) {
+      const flicker = Math.sin(elapsed * 6.4) * 0.42 + Math.cos(elapsed * 15.2) * 0.18;
+      basementLight.intensity = 5.4 + flicker;
+      basementDeepLight.intensity = 10.6 + flicker * 0.8;
+      basementBulbMat.emissiveIntensity = 1.45 + flicker * 0.2;
+    }
   }
 
   // Night sky stars (hidden until evening transition)
@@ -1948,12 +2321,14 @@ export function buildLowPolyWorld(scene) {
   addBox(hotelGroup, -2.25, 0.22, 0.45, 0.6, 0.42, 0.24, M.doorWood, { ry: 0.24 });
   addBox(hotelGroup, -2.25, 0.46, 0.45, 0.2, 0.05, 0.05, M.brass, { ry: 0.24 });
 
-  // Hotel Mother & Father clones (same sculpted look, zero interference with cottage NPCs)
+  // Hotel Mother & Father clones (same upgraded sculpted look, zero interference with cottage NPCs)
   const hotelMother = makeLowPolyParent({
     skinMat,
     blushMat,
     hairMat: motherHair,
     eyeMat,
+    scleraMat,
+    irisMat: motherIrisMat,
     topMat: M.coral,
     accentMat: M.creamFabric,
     innerMat: M.trim,
@@ -1971,6 +2346,8 @@ export function buildLowPolyWorld(scene) {
     blushMat,
     hairMat: fatherHair,
     eyeMat,
+    scleraMat,
+    irisMat: fatherIrisMat,
     topMat: M.shutter,
     accentMat: M.doorBluePanel,
     innerMat: M.trim,
@@ -2238,7 +2615,7 @@ export function buildLowPolyWorld(scene) {
   ];
 
   // Small indoor decorative groups culled when camera is far outdoors away from the house
-  const indoorCullGroups = [sofa, ctable, tv, shelf, fLamp, dining, bed, night, ward, art, tub, vanity, toilet];
+  const indoorCullGroups = [sofa, ctable, livingArt, tv, shelf, fLamp, dining, bed, bedChair, night, ward, art, tub, vanity, toilet];
   const _houseCenter = new THREE.Vector3(0, 1.6, 0);
 
   function updateCulling(frustum, camX, camZ, isGlitching = false) {
@@ -2254,11 +2631,12 @@ export function buildLowPolyWorld(scene) {
       e.obj.visible = !tooFar && frustum.intersectsSphere(e.sphere);
     }
 
-    // Small interior furniture culled when player is far outside walking the garden
+    // Small interior furniture & basement chamber culled when player is far outside walking the garden
     const showIndoorDetails = inside || isGlitching || houseDist < 19;
     for (let i = 0; i < indoorCullGroups.length; i++) {
       indoorCullGroups[i].visible = showIndoorDetails;
     }
+    basementGroup.visible = inside || houseDist < 18;
   }
 
   let microState = 'idle';
@@ -2266,6 +2644,11 @@ export function buildLowPolyWorld(scene) {
   let genChecked = false;
   let tvOn = false;
   let parentsMode = 'sitting'; // 'sitting' | 'walking' | 'idle'
+  let basementLightEnabled = false;
+
+  // Keep hotel lights invisible outside cutaway so WebGL keeps active light count fast
+  hotelLampLight.visible = false;
+  hotelWindowLight.visible = false;
 
   return {
     world,
@@ -2298,8 +2681,40 @@ export function buildLowPolyWorld(scene) {
     setEvening(isEvening) {
       nightStars.visible = Boolean(isEvening);
     },
+    setRoomLight(roomId, on) {
+      const bulbMat = roomFixtureBulbs[roomId];
+      if (bulbMat) {
+        bulbMat.emissiveIntensity = on ? 0.95 : 0.04;
+        bulbMat.color.setHex(on ? 0xf7edd2 : 0x5c5b57);
+      }
+      const sw = switchObjects[roomId];
+      if (sw) {
+        sw.paddle.rotation.x = on ? -0.25 : 0.25;
+        sw.ledMat.color.setHex(on ? 0xf0be5c : 0x426652);
+      }
+    },
+    setAllHouseLights(on) {
+      for (const sw of LIGHT_SWITCHES) {
+        this.setRoomLight(sw.id, on);
+      }
+    },
+    setBasementLightOn(on) {
+      basementLightEnabled = Boolean(on);
+      basementLight.intensity = basementLightEnabled ? 5.6 : 0.0;
+      basementDeepLight.intensity = basementLightEnabled ? 10.8 : 0.0;
+      basementBulbMat.emissiveIntensity = basementLightEnabled ? 1.5 : 0.04;
+    },
+    setDoorImmediate(id, open) {
+      const d = doorObjects.find((entry) => entry.id === id);
+      if (!d) return;
+      d.open = Boolean(open);
+      d.targetAngle = d.open ? d.baseAngle + d.openAngle : d.baseAngle;
+      d.pivot.rotation.y = d.targetAngle;
+    },
     setHotelActive(active) {
       hotelGroup.visible = Boolean(active);
+      hotelLampLight.visible = Boolean(active);
+      hotelWindowLight.visible = Boolean(active);
       if (active) {
         updateHotelScene({ fatherWalkT: 0, twitchAmount: 0, elapsed: 0 });
       }
